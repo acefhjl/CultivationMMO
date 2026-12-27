@@ -30,11 +30,12 @@ final class ControlsView: UIView {
         isMultipleTouchEnabled = true
         backgroundColor = .clear
         layer.addSublayer(dpad)
-        for v in [aButton, bButton, startButton, selectButton] as [UIView] {
+        for v in [aButton, bButton, startButton, selectButton] as [GlassButton] {
             v.isUserInteractionEnabled = false
             v.isAccessibilityElement = true
             v.accessibilityTraits = .button
             v.accessibilityLabel = v.label.text
+            v.accessibilityIdentifier = "pad-" + (v.label.text ?? "")
             addSubview(v)
         }
     }

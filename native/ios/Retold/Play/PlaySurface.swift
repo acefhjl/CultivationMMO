@@ -84,6 +84,7 @@ final class PlaySurface: UIView {
             let overlay = snapshot.mode != "Field" || !snapshot.log.isEmpty
             fieldVisible = !overlay
             if overlay { controls.releaseAll(); pendingTouches = [] }
+            controls.accessibilityElementsHidden = overlay
             onPanel?(overlay ? snapshot : nil)
         }
         if running { sound.update(area: inBattle ? 256 : session.area, effect: session.sound()) }
