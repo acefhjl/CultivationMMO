@@ -33,7 +33,7 @@ final class Settings: ObservableObject {
     @AppStorage("controlsSize") var controlsSize = 1.0
     @AppStorage("controlsOpacity") var controlsOpacity = 0.85
     @AppStorage("haptics") var haptics = true
-    @AppStorage("showControlsWithController") var showControlsWithController = false
+    @AppStorage("showControlsWithController") var showControlsWithController = true
 
     /// Sends the engine's settings to a running game.
     func apply(to s: Session) {

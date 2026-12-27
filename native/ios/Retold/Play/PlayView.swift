@@ -56,6 +56,7 @@ struct PlayView: View {
         }
         .confirmationDialog("Paused", isPresented: $showMenu, titleVisibility: .visible) {
             Button("Keep playing") { surface.running = true }
+            Button("Start menu") { surface.openStart(); surface.running = true }
             Button("Settings") { showSettings = true }
             Button("Save transfer") { transfers = true }
             Button("Back to games") {

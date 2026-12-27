@@ -38,8 +38,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Start iPhone simulator while building for the device
-        run: bash native/ios/check-simulator.sh boot
       - name: Tools
         run: |
           xcodebuild -version
@@ -94,6 +92,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Boot simulator
+        run: bash native/ios/check-simulator.sh boot
       - name: Compile simulator and UI tests
         timeout-minutes: 8
         run: bash native/ios/check-simulator.sh build

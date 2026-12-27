@@ -20,6 +20,13 @@ final class PlaySurface: UIView {
     private var pendingTouches: Pad = []
     private var inBattle = false
 
+    func openStart() {
+        session?.step(buttons: 0)
+        session?.step(buttons: Pad.start.rawValue)
+        session?.step(buttons: 0)
+        updatePanel()
+    }
+
     func select(_ row: Int) {
         session?.select(row)
         updatePanel()
@@ -157,7 +164,9 @@ final class PlaySurface: UIView {
         controls.sizeScale = CGFloat(s.controlsSize)
         controls.alpha = CGFloat(s.controlsOpacity)
         controls.haptics = s.haptics
-        let hasController = !GCController.controllers().isEmpty
+        // Simulators and keyboards can report a controller without a complete
+        // gamepad. Only hide the pad after explicit opt-out and a usable pad.
+        let hasController = GCController.controllers().contains { $0.extendedGamepad != nil }
         controls.isHidden = hasController && !s.showControlsWithController
         setNeedsLayout()
         layoutIfNeeded()

@@ -28,9 +28,14 @@ final class RetoldUITests: XCTestCase {
     }
     func pressStart() {
         XCTAssertTrue(app.buttons["Pause"].exists || app.buttons["Pause"].waitForExistence(timeout: 8))
+        // Tap the actual pad. VoiceOver can group disabled UIKit subviews
+        // under the responder, so use its portrait geometry when grouped.
         let key = app.buttons["pad-START"].firstMatch
-        XCTAssertTrue(key.exists || key.waitForExistence(timeout: 5), app.debugDescription)
-        key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        if key.exists {
+            key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.607, dy: 0.94)).tap()
+        }
         if !app.staticTexts["panel-heading"].waitForExistence(timeout: 3) { photo("startfailure") }
         heading("Menu")
     }
