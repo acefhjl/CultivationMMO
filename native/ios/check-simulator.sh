@@ -63,6 +63,12 @@ phone=$(cat build/device)
 if [[ ${1:-} == warm ]]; then
 xcrun simctl bootstatus "$phone" -b
 xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3
+# Let SpringBoard launch the real library and finish first-run work before
+# the UI test host starts waiting for accessibility notifications.
+xcrun simctl install "$phone" build/Sim/Build/Products/Debug-iphonesimulator/Retold.app
+xcrun simctl launch "$phone" dev.retold.app
+for i in 1 2 3; do echo "Warming simulator ($i/3)"; sleep 15; done
+xcrun simctl terminate "$phone" dev.retold.app
 exit 0
 fi
 if [[ ${1:-} == test ]]; then
@@ -70,7 +76,21 @@ status=0
 # Run the exact UI test bundle just compiled for this host.
 testplan=$(find build/Sim/Build/Products -name '*.xctestrun' -print | head -1)
 test -n "$testplan"
-xcodebuild -xctestrun "$testplan" -destination "platform=iOS Simulator,id=$phone" -destination-timeout 120 -resultBundlePath build/Tests.xcresult -parallel-testing-enabled NO -maximum-test-execution-time-allowance 420 -test-timeouts-enabled YES test-without-building 2>&1 | tee build/simulator.log | grep -Ei 'error:|test case|test suite|failed|build succeeded|testing started|warning:|test succeeded' || status=$?
+run_tests() {
+    xcodebuild -xctestrun "$testplan" -destination "platform=iOS Simulator,id=$phone" \
+      -destination-timeout 120 -resultBundlePath build/Tests.xcresult -parallel-testing-enabled NO \
+      -maximum-test-execution-time-allowance 540 -test-timeouts-enabled YES test-without-building 2>&1 \
+      | tee build/simulator.log | grep -Ei 'error:|test case|test suite|failed|build succeeded|testing started|warning:|test succeeded'
+}
+run_tests || status=$?
+# Retry startup only if not a single test ran. Never hide an assertion failure.
+if [[ $status -ne 0 ]] && ! grep -q 'Test Case ' build/simulator.log && grep -q 'Timed out waiting for AX loaded notification' build/simulator.log; then
+    echo 'Cold simulator did not bring up accessibility. Retrying the same test bundle.'
+    mv build/simulator.log build/initial-boot.log
+    mv build/Tests.xcresult build/Startup.xcresult
+    status=0
+    run_tests || status=$?
+fi
 exit "$status"
 fi
 if [[ ${1:-} != pictures ]]; then exit 2; fi
@@ -87,6 +107,6 @@ for test in json.loads((out/'manifest.json').read_text()):
   elif f.suffix.lower() in ['.png','.jpeg','.jpg']:shutil.copy(f,pictures/f.name)
 PY
 fi
-if ! grep -q 'TEST SUCCEEDED' build/simulator.log; then
+if ! grep -q 'TEST.*SUCCEEDED' build/simulator.log; then
   xcrun simctl io "$phone" screenshot --type=png build/pictures/last.png || true
 fi
