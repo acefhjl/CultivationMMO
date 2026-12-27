@@ -26,7 +26,7 @@ xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --b
 exit 0
 fi
 status=0
-xcodebuild -project Retold.xcodeproj -scheme Retold -configuration Debug -destination "platform=iOS Simulator,id=$phone" -sdk iphonesimulator -derivedDataPath build/Sim -resultBundlePath build/Tests.xcresult -parallel-testing-enabled NO -maximum-test-execution-time-allowance 360 CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- -test-timeouts-enabled YES test-without-building 2>&1 | tee build/simulator.log | grep -Ei 'error:|test case|test suite|failed|build succeeded|testing started|warning:|test succeeded' || status=$?
+xcodebuild -project Retold.xcodeproj -scheme Retold -configuration Debug -destination "platform=iOS Simulator,id=$phone" -sdk iphonesimulator -derivedDataPath build/Sim -resultBundlePath build/Tests.xcresult -parallel-testing-enabled NO -maximum-test-execution-time-allowance 420 CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- -test-timeouts-enabled YES test-without-building 2>&1 | tee build/simulator.log | grep -Ei 'error:|test case|test suite|failed|build succeeded|testing started|warning:|test succeeded' || status=$?
 if [ -d build/Tests.xcresult ]; then
     xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/export
     python3 - <<'PY'

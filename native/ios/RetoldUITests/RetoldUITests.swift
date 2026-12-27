@@ -6,6 +6,10 @@ final class RetoldUITests: XCTestCase {
         super.setUp()
         continueAfterFailure = false
     }
+    override func tearDown() {
+        if testRun?.hasSucceeded == false { photo("failure") }
+        super.tearDown()
+    }
     func photo(_ name: String) {
         Thread.sleep(forTimeInterval: 0.45)
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -26,16 +30,19 @@ final class RetoldUITests: XCTestCase {
         let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", name), object: title)
         XCTAssertEqual(XCTWaiter().wait(for: [match], timeout: 6), .completed, app.debugDescription)
     }
+    func tapPad(_ name: String, fallback: CGVector) {
+        let key = app.buttons["pad-" + name].firstMatch
+        if key.exists {
+            key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        } else {
+            app.coordinate(withNormalizedOffset: fallback).tap()
+        }
+    }
     func pressStart() {
         XCTAssertTrue(app.buttons["Pause"].exists || app.buttons["Pause"].waitForExistence(timeout: 8))
         // Tap the actual pad. VoiceOver can group disabled UIKit subviews
         // under the responder, so use its portrait geometry when grouped.
-        let key = app.buttons["pad-START"].firstMatch
-        if key.exists {
-            key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.607, dy: 0.94)).tap()
-        }
+        tapPad("START", fallback: CGVector(dx: 0.607, dy: 0.94))
         if !app.staticTexts["panel-heading"].waitForExistence(timeout: 3) { photo("startfailure") }
         heading("Menu")
     }
@@ -84,6 +91,20 @@ final class RetoldUITests: XCTestCase {
         pressStart(); button("Bag"); heading("Bag")
         XCTAssertFalse(app.buttons["Tonic"].exists)
         button("Back"); button("Back")
+        // Collect a real field item using the on-screen A button, then walk
+        // to the clerk and buy one. This also tests the short-tap latch.
+        let a = CGVector(dx: 0.86, dy: 0.72)
+        tapPad("A", fallback: a)
+        XCTAssertTrue(app.staticTexts["Picked up Tonic."].waitForExistence(timeout: 6),app.debugDescription)
+        button("Continue")
+        let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.37, dy: 0.75))
+        right.tap()
+        Thread.sleep(forTimeInterval: 0.6)
+        tapPad("A", fallback: a)
+        heading("Mart")
+        button("Buy"); heading("Buy one"); button("Capsule")
+        XCTAssertTrue(app.staticTexts["Bought Capsule."].waitForExistence(timeout: 6))
+        button("Continue"); button("Back"); button("Back")
         button("Pause"); button("Save transfer")
         XCTAssertTrue(app.buttons["Import save"].waitForExistence(timeout: 6))
         photo("transfer"); button("Done")
@@ -91,5 +112,11 @@ final class RetoldUITests: XCTestCase {
         app.terminate(); app.launch(); heading("Retold"); button("Continue"); pressStart()
         button("Trainer card"); heading("Trainer card")
         XCTAssertTrue(app.staticTexts["Ari"].exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS '2800'")).firstMatch.waitForExistence(timeout: 4), app.debugDescription)
+        button("Back"); button("Bag"); heading("Bag")
+        XCTAssertTrue(app.buttons["Tonic"].exists)
+        button("Back"); button("Load save"); button("Confirm")
+        pressStart(); button("Bag"); heading("Bag")
+        XCTAssertFalse(app.buttons["Tonic"].exists)
     }
 }
