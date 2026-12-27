@@ -208,7 +208,7 @@ final class RetoldUITests: XCTestCase {
     func importFile(_ name: String) {
         button("Import save")
         let entry = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] %@ OR identifier BEGINSWITH[c] %@", name, name)).firstMatch
-        if !entry.waitForExistence(timeout: 35) {
+        if !entry.waitForExistence(timeout: 65) {
             photo("files")
             print("Files at open: \(app.debugDescription)")
             if let browse = pickerItem("Browse") { browse.tap() }
@@ -238,10 +238,23 @@ final class RetoldUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Export updated copy"].waitForExistence(timeout: 5))
         photo("cartridge")
         button("Export updated copy")
-        XCTAssertTrue(app.buttons["Save"].firstMatch.waitForExistence(timeout: 25), app.debugDescription)
+        // The toolbar appears before the file provider has finished loading.
+        // The underlying form also remains in the tree while Files is open.
+        let save = app.buttons["Save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 60), app.debugDescription)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true AND isHittable == true"), object: save)
+        XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 40), .completed, app.debugDescription)
         photo("export")
-        button("Save")
-        XCTAssertTrue(app.buttons["Import save"].waitForExistence(timeout: 8))
+        save.tap()
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: app.buttons["Import save"].firstMatch)
+        XCTAssertEqual(XCTWaiter().wait(for: [returned], timeout: 60), .completed, app.debugDescription)
+        // Prove the copy itself contains the changes by first returning to
+        // the untouched source and verifying the original party order.
+        importFile("June")
+        pressStart(); button("Party"); heading("Party")
+        XCTAssertTrue(app.buttons["BIRCH"].frame.minY < app.buttons["PINE"].frame.minY)
+        XCTAssertFalse(app.buttons["DAWN"].exists)
+        button("Back"); button("Back"); button("Pause"); button("Save transfer")
         importFile("Red-copy")
         pressStart(); button("Party"); heading("Party")
         XCTAssertEqual(app.buttons["PINE"].frame.minY < app.buttons["BIRCH"].frame.minY,true)
