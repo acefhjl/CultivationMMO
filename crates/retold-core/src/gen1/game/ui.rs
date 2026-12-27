@@ -92,6 +92,7 @@ struct Panel {
     player: String,
     rival: String,
     cash: u32,
+    resume: bool,
 }
 impl Panel {
     fn row(&mut self, title: impl Into<String>, detail: impl Into<String>, icon: &str) {
@@ -238,6 +239,7 @@ impl Game {
             player: j.player.clone(),
             rival: j.rival.clone(),
             cash: j.cash,
+            resume: u.loaded,
             ..Default::default()
         };
         if u.page == Field {

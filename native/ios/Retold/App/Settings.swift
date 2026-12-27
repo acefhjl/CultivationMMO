@@ -27,6 +27,8 @@ final class Settings: ObservableObject {
     @AppStorage("effectsLevel") var effectsLevel = 0.55
     @AppStorage("musicLevel") var musicLevel = 0.3
     @AppStorage("softAudio") var softAudio = true
+    @AppStorage("customPack") var pack = Data()
+    @AppStorage("packOn") var packOn = false
     // Controls
     @AppStorage("controlsSize") var controlsSize = 1.0
     @AppStorage("controlsOpacity") var controlsOpacity = 0.85
@@ -51,22 +53,31 @@ final class Settings: ObservableObject {
         s.set(14, encounters)
         s.set(15, battleSpeed)
         s.set(16, gentleLoss ? 1 : 0)
+        s.applyMod(packOn ? pack : Data())
     }
 }
 
 struct SettingsView: View {
     @ObservedObject var settings = Settings.shared
+    // A property wrapper nested in an ObservableObject does not invalidate
+    // conditional rows on every OS. Bind their dependencies in the form.
+    @AppStorage("terrain") private var terrain = false
+    @AppStorage("runWithB") private var runWithB = true
+    @AppStorage("tilt") private var tilt = 35.0
+    @AppStorage("zoom") private var zoom = 100.0
+    @AppStorage("musicLevel") private var musicLevel = 0.3
+    @AppStorage("effectsLevel") private var effectsLevel = 0.55
     @Environment(\.dismiss) private var dismiss
 
     private var camera: some View {
         Section("Camera") {
-            Toggle("Voxel terrain", isOn: $settings.terrain)
-            if settings.terrain {
-                LabeledContent("Camera tilt", value: "\(Int(settings.tilt))°")
-                Slider(value: $settings.tilt, in: 0...60, step: 1).accessibilityLabel("Camera tilt")
+            Toggle("Voxel terrain", isOn: $terrain)
+            if terrain {
+                LabeledContent("Camera tilt", value: "\(Int(tilt))°")
+                Slider(value: $tilt, in: 0...60, step: 1).accessibilityLabel("Camera tilt").accessibilityIdentifier("camera-tilt")
             }
-            LabeledContent("Zoom", value: "\(Int(settings.zoom))%")
-            Slider(value: $settings.zoom, in: 75...200, step: 5).accessibilityLabel("Zoom")
+            LabeledContent("Zoom", value: "\(Int(zoom))%")
+            Slider(value: $zoom, in: 75...200, step: 5).accessibilityLabel("Zoom")
             Picker("Player skin", selection: $settings.skin) {
                 Text("Original").tag(0)
                 ForEach(2...16, id: \.self) { n in Text("Sprite \(n)").tag(n) }
@@ -87,11 +98,11 @@ struct SettingsView: View {
     }
     private var sound: some View {
         Section("Sound") {
-            LabeledContent("Retold music", value: settings.musicLevel.formatted(.percent.precision(.fractionLength(0))))
-            Slider(value: $settings.musicLevel).accessibilityLabel("Retold music")
+            LabeledContent("Retold music", value: musicLevel.formatted(.percent.precision(.fractionLength(0))))
+            Slider(value: $musicLevel).accessibilityLabel("Retold music")
             Toggle("Soft music filter", isOn: $settings.softAudio)
-            LabeledContent("Effects", value: settings.effectsLevel.formatted(.percent.precision(.fractionLength(0))))
-            Slider(value: $settings.effectsLevel).accessibilityLabel("Effects")
+            LabeledContent("Effects", value: effectsLevel.formatted(.percent.precision(.fractionLength(0))))
+            Slider(value: $effectsLevel).accessibilityLabel("Effects")
         }
     }
     var body: some View {
@@ -113,8 +124,8 @@ struct SettingsView: View {
                         Text("3×").tag(3)
                         Text("4×").tag(4)
                     }
-                    Toggle("Hold B to run", isOn: $settings.runWithB)
-                    if settings.runWithB {
+                    Toggle("Hold B to run", isOn: $runWithB)
+                    if runWithB {
                         Picker("Running speed", selection: $settings.runSpeed) {
                             Text("2×").tag(2)
                             Text("3×").tag(3)
@@ -141,6 +152,7 @@ struct SettingsView: View {
                 }
                 camera
                 encounters
+                ModSettings()
                 sound
                 Section("Controls") {
                     VStack(alignment: .leading) {

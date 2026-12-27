@@ -133,6 +133,7 @@ struct PlayPanel: Decodable {
     }
     let mode, title, subtitle, body, player, rival: String
     let cash, cursor: Int
+    let resume: Bool
     let rows: [Row]
     let log: [String]
     let foe, lead: Row?
@@ -173,5 +174,16 @@ extension Session {
             }
         }
         return ok ? copy : nil
+    }
+}
+
+extension Session {
+    static func validMod(_ data: Data) -> Bool {
+        data.withUnsafeBytes { retold_mod(nil, $0.bindMemory(to: UInt8.self).baseAddress, data.count) == 1 }
+    }
+    func applyMod(_ data: Data) {
+        data.withUnsafeBytes { raw in
+            _ = retold_mod(handle, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
+        }
     }
 }

@@ -88,7 +88,7 @@ private struct SaveFile: FileDocument {
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: bytes) }
 }
 
-private struct SavePicker: UIViewControllerRepresentable {
+struct SavePicker: UIViewControllerRepresentable {
     let finish: (Result<Data?, Error>) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(finish) }
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {

@@ -7,6 +7,7 @@ mod dialogue;
 pub mod fixture;
 mod journey;
 mod messages;
+pub mod mods;
 mod play;
 #[cfg(test)]
 mod tests;
@@ -149,6 +150,7 @@ impl Game {
     }
 
     fn palette(&self) -> Palette {
+        if let Some(custom) = self.options.custom { return custom; }
         match self.options.colors {
             ColorMode::SuperGameBoy => {
                 let h = &self.ow.map.header;

@@ -103,6 +103,7 @@ impl Game {
                 .collect()
         };
         let mut j = Journey {
+            origin: Some(adler2::adler32_slice(s)),
             player: names(NAME),
             rival: names(0x25f6),
             cash,
@@ -154,7 +155,10 @@ impl Game {
     /// snapshot of map scripts. Party changes requiring identity reconstruction
     /// are refused rather than applying another creature's original metadata.
     pub fn patch_battery(&self, source: &[u8]) -> Option<Vec<u8>> {
-        if !good(source) || self.journey.battle.is_some() {
+        if !good(source)
+            || self.journey.battle.is_some()
+            || self.journey.origin != Some(adler2::adler32_slice(source))
+        {
             return None;
         }
         let j = &self.journey;
@@ -235,6 +239,9 @@ mod tests {
             assert!(!g.import_battery(&bad[..900]));
             assert_eq!(g.save(), before);
             g.journey.cash = 654321;
+            let mut other = s.clone();
+            other[0x4000] ^= 1; // unrelated cartridge with the same active party
+            assert!(g.patch_battery(&other).is_none());
             let patch = g.patch_battery(&s).unwrap();
             assert!(good(&patch));
             assert!(patch

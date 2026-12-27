@@ -32,6 +32,7 @@ pub struct Options {
     pub encounter_rate: u16,
     pub battle_speed: u8,
     pub modern: bool,
+    pub custom: Option<crate::gfx::Palette>,
 }
 
 impl Default for Options {
@@ -51,6 +52,7 @@ impl Default for Options {
             encounter_rate: 100,
             battle_speed: 1,
             modern: false,
+            custom: None,
         }
     }
 }

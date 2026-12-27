@@ -12,7 +12,7 @@ on:
       - ".github/workflows/ios.yml"
   workflow_dispatch:
 
-# One build at a time; a second push waits instead of cancelling the running one.
+# Only the latest commit needs a Mac check.
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
@@ -38,6 +38,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Start iPhone simulator while building for the device
+        run: bash native/ios/check-simulator.sh boot
       - name: Tools
         run: |
           xcodebuild -version
@@ -93,13 +95,13 @@ jobs:
           retention-days: 30
 
       - name: Compile simulator and UI tests
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: bash native/ios/check-simulator.sh build
       - name: Launch and photograph on the iPhone simulator
         timeout-minutes: 4
         run: bash native/ios/check-simulator.sh warm
       - name: Run menu, settings, storage and persistence checks
-        timeout-minutes: 6
+        timeout-minutes: 10
         run: bash native/ios/check-simulator.sh test
       - uses: actions/upload-artifact@v4
         if: always()

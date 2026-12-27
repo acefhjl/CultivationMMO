@@ -15,20 +15,23 @@ final class RetoldUITests: XCTestCase {
     }
     func button(_ name: String) {
         let b = app.buttons[name].firstMatch
-        XCTAssertTrue(b.waitForExistence(timeout: 8), "Missing \(name): \(app.debugDescription)")
+        XCTAssertTrue(b.exists || b.waitForExistence(timeout: 8), "Missing \(name): \(app.debugDescription)")
         if !b.isHittable { app.swipeUp(); Thread.sleep(forTimeInterval: 0.35) }
         b.tap()
     }
     func heading(_ name: String) {
         let title = app.staticTexts["panel-heading"].firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        if title.exists && title.label == name { return }
+        XCTAssertTrue(title.exists || title.waitForExistence(timeout: 8))
         let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", name), object: title)
         XCTAssertEqual(XCTWaiter().wait(for: [match], timeout: 6), .completed, app.debugDescription)
     }
     func pressStart() {
-        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 8))
-        // Tap the actual UIKit control at its portrait position.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.607, dy: 0.934)).tap()
+        XCTAssertTrue(app.buttons["Pause"].exists || app.buttons["Pause"].waitForExistence(timeout: 8))
+        let key = app.buttons["START"].firstMatch
+        XCTAssertTrue(key.exists || key.waitForExistence(timeout: 5), app.debugDescription)
+        key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        if !app.staticTexts["panel-heading"].waitForExistence(timeout: 3) { photo("startfailure") }
         heading("Menu")
     }
     func testLibraryAndSettings() {
@@ -38,10 +41,12 @@ final class RetoldUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
         photo("settings")
         let voxel = app.switches["Voxel terrain"].firstMatch
-        if !voxel.exists || !voxel.isHittable {app.swipeUp(); Thread.sleep(forTimeInterval: 0.5)}
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.79)).press(forDuration: 0.14, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.32)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        Thread.sleep(forTimeInterval: 0.4)
         XCTAssertTrue(voxel.waitForExistence(timeout: 5))
         if voxel.value as? String != "1" { voxel.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.5)).tap() }
-        XCTAssertTrue(app.sliders["Camera tilt"].waitForExistence(timeout: 4))
+        photo("camera")
+        XCTAssertTrue(app.sliders["camera-tilt"].waitForExistence(timeout: 5), app.debugDescription)
         button("Done")
         XCTAssertTrue(app.navigationBars["Retold"].waitForExistence(timeout: 5))
     }
@@ -56,6 +61,7 @@ final class RetoldUITests: XCTestCase {
         heading("Choose names")
         photo("names")
         button("Back"); button("Back"); button("Continue")
+        photo("field")
         pressStart()
         photo("menu")
         for (name, screen) in [("Party","party"),("Bag","bag"),("Pokédex","index"),("Trainer card","card")] {

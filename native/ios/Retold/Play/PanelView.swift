@@ -145,7 +145,7 @@ struct PanelView: View {
             if invalid { Text("Use 1–7 letters or digits for each name and 0–999999 for funds.").foregroundStyle(.orange).font(.footnote) }
             primary(panel.mode == "Editor" ? "Apply changes" : "Begin") {
                 input = nil
-                if panel.mode == "Name" && panel.subtitle.contains("Replaces") { replace = true } else { commit() }
+                if panel.mode == "Name" && panel.resume { replace = true } else { commit() }
             }
         }.padding(.top, 16)
     }

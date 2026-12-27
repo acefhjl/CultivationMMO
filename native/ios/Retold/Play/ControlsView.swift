@@ -32,6 +32,9 @@ final class ControlsView: UIView {
         layer.addSublayer(dpad)
         for v in [aButton, bButton, startButton, selectButton] as [UIView] {
             v.isUserInteractionEnabled = false
+            v.isAccessibilityElement = true
+            v.accessibilityTraits = .button
+            v.accessibilityLabel = v.label.text
             addSubview(v)
         }
     }
@@ -88,6 +91,10 @@ final class ControlsView: UIView {
 
     private func control(at p: CGPoint) -> Control? {
         func near(_ f: CGRect, _ grow: CGFloat) -> Bool { f.insetBy(dx: -grow, dy: -grow).contains(p) }
+        // The enlarged hit areas may overlap, especially on a smaller phone.
+        // Always prefer a visible pill to a neighbour's invisible hit margin.
+        if near(startButton.frame, 8) { return .start }
+        if near(selectButton.frame, 8) { return .select }
         if near(dpad.frame, 24) { return .dpad }
         // A and B share the space between them, so a thumb resting in the middle hits one.
         let da = hypot(p.x - aButton.center.x, p.y - aButton.center.y)

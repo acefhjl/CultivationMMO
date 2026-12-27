@@ -274,3 +274,57 @@ pub extern "C" fn retold_patch_battery(
         1
     })
 }
+
+#[cfg(all(test, feature = "simulator-fixture"))]
+mod tests {
+    use super::*;
+    #[test]
+    fn display_bridge_and_resumes_are_bounded() {
+        let g = retold_fixture(1);
+        assert!(!g.is_null());
+        retold_title(g, 1);
+        assert_eq!(retold_active(g), 0);
+        let mut dst = [0x44; 4];
+        let n = retold_panel(g, dst.as_mut_ptr(), dst.len());
+        assert!(n > dst.len());
+        assert_eq!(dst, [0x44; 4]);
+        let mut data = vec![0; n];
+        assert_eq!(retold_panel(g, data.as_mut_ptr(), data.len()), n);
+        assert!(String::from_utf8(data).unwrap().contains("Continue"));
+        let rev = retold_panel_revision(g);
+        retold_select(g, 0);
+        assert_ne!(rev, retold_panel_revision(g));
+        assert_eq!(retold_active(g), 1);
+        assert_eq!(retold_step(g, 8), 1);
+        assert_eq!(retold_sound(g), 1);
+        assert_eq!(retold_sound(g), 0);
+        let len = retold_save(g, std::ptr::null_mut(), 0);
+        let mut save = vec![0; len];
+        assert_eq!(retold_save(g, save.as_mut_ptr(), len), len);
+        retold_select(g, 7);
+        assert_eq!(retold_profile(g, b"Oak".as_ptr(), 3, b"River".as_ptr(), 5, 19), 1);
+        assert_eq!(retold_load(g, save.as_ptr(), len), 1);
+        assert_eq!(retold_load(g, save.as_ptr(), len - 1), 0);
+        let mut w = 0;
+        let mut h = 0;
+        retold_set_option(g, 8, 1);
+        retold_set_option(g, 9, 59);
+        retold_set_option(g, 10, 150);
+        let px = retold_pixels(g, &mut w, &mut h);
+        assert!(!px.is_null());
+        assert_eq!((w, h), (160, 144));
+        retold_close(g);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn retold_mod(s: *mut RetoldSession, src: *const u8, len: usize) -> i32 {
+    if len > 8192 {
+        return 0;
+    }
+    let data = bytes(src, len);
+    if s.is_null() {
+        return retold_core::gen1::game::mods::valid_pack(data) as i32;
+    }
+    play(s, 0, |g| g.apply_pack(data) as i32)
+}

@@ -25,6 +25,10 @@ pub(super) struct Journey {
     pub seed: u32,
     pub battle: Option<Battle>,
     pub opponent: Option<(u8, u8)>,
+    // Identifies the exact imported base. It is never safe to overlay a
+    // different game's progress just because its party happens to match.
+    #[serde(default)]
+    pub origin: Option<u32>,
 }
 impl Default for Journey {
     fn default() -> Self {
@@ -47,6 +51,7 @@ impl Default for Journey {
             seed: 0x8704681c,
             battle: None,
             opponent: None,
+            origin: None,
         }
     }
 }

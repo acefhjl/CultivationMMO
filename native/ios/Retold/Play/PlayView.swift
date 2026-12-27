@@ -64,7 +64,7 @@ struct PlayView: View {
                 dismiss()
             }
         }
-        .onChange(of: showMenu) { open in
+        .onChange(of: showMenu) { _, open in
             // Closing the menu by tapping outside it carries on playing.
             if !open && !showSettings && !transfers && !leaving && failed == nil { surface.running = true }
         }
