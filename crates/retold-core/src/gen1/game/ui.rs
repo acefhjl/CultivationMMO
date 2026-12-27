@@ -31,6 +31,8 @@ pub(super) enum Page {
     Heal,
     Battle,
     Skills,
+    Learn,
+    ConfirmMove(Option<usize>),
     Swap,
     Save,
     Load,
@@ -65,8 +67,17 @@ impl Ui {
         self.log = vec![message.into()];
         self.changed();
     }
-    pub fn reset(&mut self, battle: bool) {
-        self.goto(if battle { Page::Battle } else { Page::Field });
+    pub fn resume_play(&mut self, j: &journey::Journey) {
+        self.goto(if j.learning().is_some() {
+            Learn
+        } else if j.battle.is_some() {
+            Battle
+        } else {
+            Field
+        });
+    }
+    pub fn reset(&mut self, j: &journey::Journey) {
+        self.resume_play(j);
         self.playing = true;
         self.request = 0;
         self.pending_start = false;
@@ -221,7 +232,7 @@ impl Game {
         self.journey.rival = rival.into();
         self.player_name = text::encode(player);
         self.rival_name = text::encode(rival);
-        self.ui.reset(false);
+        self.ui.reset(&self.journey);
         self.ui.sound = 4;
         if starting {
             let page = self.book().speech()[5];
@@ -254,7 +265,11 @@ impl Game {
         let place = self.map_name().replace('_', " ");
         let money = format!("Funds  {}", j.cash);
         let time = format!("{}h {:02}m", j.ticks / 216000, (j.ticks / 3600) % 60);
-        if let Some(b) = &j.battle {
+        if let Some(b) = j
+            .battle
+            .as_ref()
+            .filter(|_| !matches!(u.page, Title | Intro | Name | Learn | ConfirmMove(_)))
+        {
             p.foe = b.foes.first().map(|m| Panel::member(&c, m));
             p.lead = j.party.first().map(|m| Panel::member(&c, m));
         }
@@ -323,7 +338,13 @@ impl Game {
             }
             Card => {
                 p.subtitle = j.player.clone();
-                p.body=format!("Rival      {}\n\n{}\n\nBadges    {} / 8\n\nSteps      {}\n\nPlayed    {time}\n\n{place}",j.rival,money,j.badges.count_ones(),j.steps);
+                p.body = format!(
+                    "Rival      {}\n\n{}\n\nBadges    {} / 8\n\nSteps      {}\n\nPlayed    {time}\n\n{place}",
+                    j.rival,
+                    money,
+                    j.badges.count_ones(),
+                    j.steps
+                );
                 "Trainer card"
             }
             Party | Deposit | Withdraw | Swap | Target(_) => {
@@ -390,9 +411,7 @@ impl Game {
                     p.subtitle = format!("No. {d:03}  ·  {}", c.name(idx));
                     p.body = if j.owned.contains(&d) {
                         let [h, a, b, s, t] = c.species(idx).stats;
-                        format!(
-                            "Owned\n\nBase HP  {h}\nAttack  {a}\nDefense  {b}\nSpeed  {s}\nSpecial  {t}"
-                        )
+                        format!("Owned\n\nBase HP  {h}\nAttack  {a}\nDefense  {b}\nSpeed  {s}\nSpecial  {t}")
                     } else {
                         "Seen, not caught yet.".into()
                     };
@@ -472,6 +491,48 @@ impl Game {
                     "Wild encounter"
                 } else {
                     "Trainer battle"
+                }
+            }
+            Learn | ConfirmMove(_) => {
+                let (index, id) = j.learning().expect("a move is waiting");
+                let m = &j.party[index];
+                let name = c.skill_name(id);
+                p.subtitle = format!("{}  ·  Lv. {}", m.display_name(&c), m.level);
+                if let ConfirmMove(slot) = u.page {
+                    if let Some(slot) = slot {
+                        let old = c.skill_name(m.moves[slot]);
+                        p.body = format!("Forget {old} and learn {name} instead?");
+                        p.row(
+                            format!("Replace {old}"),
+                            format!("Learn {name}"),
+                            "arrow.triangle.2.circlepath",
+                        );
+                    } else {
+                        p.body = format!("Keep all four moves and skip {name}?");
+                        p.row(format!("Skip {name}"), "Keep current moves", "checkmark");
+                    }
+                    p.row("Go back", "Review moves", "arrow.uturn.left");
+                    if slot.is_some() {
+                        "Replace move?"
+                    } else {
+                        "Skip this move?"
+                    }
+                } else {
+                    let skill = c.skill(id);
+                    let power = if skill.power > 0 {
+                        format!("{} power", skill.power)
+                    } else {
+                        "Status".into()
+                    };
+                    p.body = format!(
+                        "{name}  ·  {power}  ·  {} PP\n\nChoose a move to replace.",
+                        skill.pp
+                    );
+                    for (old, pp) in m.moves.into_iter().zip(m.pp) {
+                        p.row(c.skill_name(old), format!("{pp} PP left"), "bolt.fill");
+                    }
+                    p.row("Keep current moves", format!("Skip {name}"), "arrow.uturn.left");
+                    "Learn a move"
                 }
             }
             Skills => {
@@ -580,6 +641,8 @@ impl Game {
             Name => Intro,
             Start | Heal | Storage | Shop => Field,
             Skills | Swap => Battle,
+            Learn => ConfirmMove(None),
+            ConfirmMove(_) => Learn,
             Member(_) => Party,
             Record(_) => Index,
             Target(_) => Bag,
@@ -611,7 +674,7 @@ impl Game {
         u.changed();
         match u.page {
             Title if u.loaded && i == 0 => {
-                u.reset(j.battle.is_some());
+                u.reset(j);
             }
             Title => u.goto(Intro),
             Intro => u.goto(Name),
@@ -720,6 +783,23 @@ impl Game {
                 2 => u.goto(Swap),
                 _ => self.turn(Action::Run),
             },
+            Learn => u.goto(ConfirmMove((i < 4).then_some(i))),
+            ConfirmMove(_) if i != 0 => u.goto(Learn),
+            ConfirmMove(slot) => {
+                let Some((index, id)) = j.learning() else {
+                    return;
+                };
+                let member = &mut j.party[index];
+                if member.resolve_move(&c, id, slot) {
+                    let verb = if slot.is_some() { "learned" } else { "skipped" };
+                    let message = format!("{} {verb} {}.", member.display_name(&c), c.skill_name(id));
+                    u.resume_play(j);
+                    u.notice(&message);
+                    if slot.is_some() {
+                        u.sound = 4;
+                    }
+                }
+            }
             Swap => self.turn(Action::Switch(i)),
             Skills => {
                 let slot = j.party[0]

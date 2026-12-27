@@ -14,7 +14,7 @@ final class Cartridges: ObservableObject {
         if ProcessInfo.processInfo.arguments.contains("-retoldField") {
             // UI test cases use separate, persistent sandboxes, including on relaunch.
             let suite = UserDefaults.standard.string(forKey: "retoldTestSuite") ?? "field"
-            if ["field", "transfer", "battle", "names"].contains(suite) {
+            if ["field", "transfer", "battle", "names", "trainer"].contains(suite) {
                 return base.appendingPathComponent("Retold-" + suite, isDirectory: true)
             }
         }

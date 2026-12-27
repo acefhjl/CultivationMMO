@@ -170,6 +170,7 @@ impl Roster {
                     name
                 },
                 training: Some(training),
+                pending_moves: vec![],
             };
             if !member.valid() {
                 return None;
@@ -218,8 +219,7 @@ impl Roster {
                 // must never take a record that was already overwritten.
                 out[a..a + 33].copy_from_slice(&source[b..b + 33]);
                 out[ot..ot + NAMES].copy_from_slice(&source[from.owner(j)..from.owner(j) + NAMES]);
-                out[nick..nick + NAMES]
-                    .copy_from_slice(&source[from.nickname(j)..from.nickname(j) + NAMES]);
+                out[nick..nick + NAMES].copy_from_slice(&source[from.nickname(j)..from.nickname(j) + NAMES]);
             } else {
                 out[a..a + 33].fill(0);
                 out[a + 12..a + 14].copy_from_slice(&source[0x2605..0x2607]);
@@ -430,6 +430,7 @@ impl Game {
     pub fn patch_battery(&self, source: &[u8]) -> Option<Vec<u8>> {
         if !good(source)
             || self.journey.battle.is_some()
+            || self.journey.learning().is_some()
             || self.journey.origin != Some(adler2::adler32_slice(source))
         {
             return None;

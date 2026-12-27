@@ -207,12 +207,9 @@ impl Game {
             j.owned.insert(d);
         }
         self.ui.sound = 3;
-        if matches!(out, Outcome::Continue | Outcome::Invalid) {
-            self.ui.goto(Page::Battle);
-        } else {
+        if !matches!(out, Outcome::Continue | Outcome::Invalid) {
             let opponent = j.opponent.take();
             j.battle = None;
-            self.ui.goto(Page::Field);
             match out {
                 Outcome::Won => {
                     j.bond = j.bond.saturating_add(3);
@@ -250,6 +247,7 @@ impl Game {
                 _ => {}
             }
         }
+        self.ui.resume_play(&self.journey);
         self.ui.log = log;
     }
     pub(super) fn use_item(&mut self, slot: usize, target: usize) {

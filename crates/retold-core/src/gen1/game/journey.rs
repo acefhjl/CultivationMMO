@@ -1,7 +1,7 @@
 //! The player's transferable state. Disk resumes, manual slots and rewind
 //! use one format, with validation *before* the current session is changed.
 use super::{catalog::Book, data, text, After, Buttons, Dir, Game, Overworld, Progress};
-use crate::battle::{Battle, Member};
+use crate::battle::{Battle, Catalog, Member};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -109,6 +109,12 @@ impl Journey {
             self.boxed.push(m);
         }
     }
+    pub(super) fn learning(&self) -> Option<(usize, u8)> {
+        self.party
+            .iter()
+            .enumerate()
+            .find_map(|(n, m)| m.pending_moves.first().map(|&id| (n, id)))
+    }
     fn valid(&self, c: &Book) -> bool {
         let member = |m: &Member| {
             m.valid()
@@ -134,11 +140,23 @@ impl Journey {
             && self.seen.iter().all(|d| (1..=151).contains(d))
             && self.owned.is_subset(&self.seen)
             && self.party.iter().chain(&self.boxed).all(member)
+            && self.boxed.iter().all(|m| m.pending_moves.is_empty())
+            && self.party.iter().all(|m| {
+                m.pending_moves.is_empty()
+                    || (!m.moves.contains(&0)
+                        && m.pending_moves.len() <= 165
+                        && m.pending_moves.iter().enumerate().all(|(i, &id)| {
+                            (1..=165).contains(&id)
+                                && (1..=63).contains(&c.skill(id).pp)
+                                && !m.moves.contains(&id)
+                                && !m.pending_moves[..i].contains(&id)
+                        }))
+            })
             && self.battle.as_ref().map_or(self.opponent.is_none(), |b| {
                 !b.ended
                     && !b.foes.is_empty()
                     && b.foes.len() <= 6
-                    && b.foes.iter().all(member)
+                    && b.foes.iter().all(|m| member(m) && m.pending_moves.is_empty())
                     && b.trainer == self.opponent.is_some()
                     && self.party.iter().any(|m| m.hp > 0)
             })
@@ -266,7 +284,7 @@ impl Game {
         self.textbox = None;
         self.fade = None;
         self.trail = None;
-        self.ui.reset(self.journey.battle.is_some());
+        self.ui.reset(&self.journey);
         self.load_sprites();
         self.render();
         true

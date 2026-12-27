@@ -68,6 +68,9 @@ pub struct Member {
     pub boosts: [u8; 4],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub training: Option<Training>,
+    /// In level order, attached to this member even if the active slot changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_moves: Vec<u8>,
 }
 
 /// Boxed members have no cached combat stats. Use their own training and
@@ -140,7 +143,16 @@ impl Member {
         info.moves.sort_by_key(|&(at, _)| at);
         for (at, id) in info.moves {
             if at <= level {
-                member.learn(c, id);
+                // Only a newly generated roster starts with the last four
+                // applicable moves. An existing member always gets a choice.
+                if member.can_learn(c, id) {
+                    let slot = member.moves.iter().position(|&m| m == 0).unwrap_or_else(|| {
+                        member.moves.rotate_left(1);
+                        member.pp.rotate_left(1);
+                        3
+                    });
+                    member.install(c, slot, id);
+                }
             }
         }
         member
@@ -173,24 +185,32 @@ impl Member {
             && matches!(self.status, 0..=8 | 16 | 32 | 64)
     }
 
-    fn learn(&mut self, c: &impl Catalog, id: u8) -> bool {
-        if id == 0 || self.moves.contains(&id) {
-            return false;
-        }
-        let pp = c.skill(id).pp;
-        if pp == 0 {
-            return false;
-        }
-        let slot = self.moves.iter().position(|&m| m == 0).unwrap_or_else(|| {
-            // Forget the oldest skill. Remaining PP moves with its skill.
-            self.moves.rotate_left(1);
-            self.pp.rotate_left(1);
-            self.boosts.rotate_left(1);
-            3
-        });
-        self.boosts[slot] = 0;
+    fn can_learn(&self, c: &impl Catalog, id: u8) -> bool {
+        id != 0
+            && !self.moves.contains(&id)
+            && !self.pending_moves.contains(&id)
+            && (1..=63).contains(&c.skill(id).pp)
+    }
+
+    fn install(&mut self, c: &impl Catalog, slot: usize, id: u8) {
         self.moves[slot] = id;
-        self.pp[slot] = pp;
+        self.pp[slot] = c.skill(id).pp;
+        self.boosts[slot] = 0;
+    }
+
+    /// Accept into one slot, or decline with None. A stale or invalid choice
+    /// must leave both the current move set and any other offers untouched.
+    pub fn resolve_move(&mut self, c: &impl Catalog, id: u8, slot: Option<usize>) -> bool {
+        if self.pending_moves.first() != Some(&id) {
+            return false;
+        }
+        if let Some(slot) = slot {
+            if slot >= self.moves.len() || self.moves.contains(&id) || !(1..=63).contains(&c.skill(id).pp) {
+                return false;
+            }
+            self.install(c, slot, id);
+        }
+        self.pending_moves.remove(0);
         true
     }
 
@@ -237,8 +257,15 @@ impl Member {
 
     fn learn_at_level(&mut self, c: &impl Catalog, info: &Species, log: &mut Vec<String>) {
         for &(at, id) in &info.moves {
-            if at == self.level && self.learn(c, id) {
+            if at != self.level || !self.can_learn(c, id) {
+                continue;
+            }
+            if let Some(slot) = self.moves.iter().position(|&m| m == 0) {
+                self.install(c, slot, id);
                 log.push(format!("Learned {}!", c.skill_name(id)));
+            } else {
+                self.pending_moves.push(id);
+                log.push(format!("Can learn {}.", c.skill_name(id)));
             }
         }
     }
@@ -337,6 +364,9 @@ impl Battle {
             || !party.iter().chain(&self.foes).all(Member::valid)
         {
             return invalid("No battle.");
+        }
+        if party.iter().any(|m| !m.pending_moves.is_empty()) {
+            return invalid("Choose a move first.");
         }
         let mut log = vec![];
         if party[0].hp == 0 || self.foes[0].hp == 0 {

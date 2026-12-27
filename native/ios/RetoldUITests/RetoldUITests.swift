@@ -118,7 +118,7 @@ final class RetoldUITests: XCTestCase {
         app.terminate(); app.launch(); heading("Retold"); button("Continue"); pressStart()
         button("Trainer card"); heading("Trainer card")
         XCTAssertTrue(app.staticTexts["Ari"].exists)
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS '2800'")).firstMatch.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '2800'")).firstMatch.waitForExistence(timeout: 4), app.debugDescription)
         button("Back"); button("Bag"); heading("Bag")
         XCTAssertTrue(app.buttons["Tonic"].exists)
         button("Back"); button("Load save"); button("Confirm")
@@ -149,6 +149,38 @@ final class RetoldUITests: XCTestCase {
         button("Back"); button("Back"); button("PC"); button("Deposit member"); button("MOSS")
         button("Withdraw member"); button("MOSS"); heading("PC storage")
     }
+    func testTrainerVictoryAndLearningAfterRelaunch() {
+        launchField("trainer")
+        let down = CGVector(dx: 0.25, dy: 0.81)
+        let right = CGVector(dx: 0.37, dy: 0.75)
+        for direction in [down, right, right, down, down] {
+            app.coordinate(withNormalizedOffset: direction).tap()
+            Thread.sleep(forTimeInterval: 0.65)
+        }
+        tapPad("A", fallback: CGVector(dx: 0.86, dy: 0.72))
+        heading("Trainer battle"); photo("trainer")
+        XCTAssertFalse(app.buttons["Run"].exists)
+        for _ in 0..<10 {
+            button("Fight"); heading("Fight"); button("Pulse")
+            XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 6))
+            let victory = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Victory!' AND label CONTAINS 'Evolved into RILL'" )).firstMatch.exists
+            if victory { photo("victory") }
+            button("Continue")
+            if victory { break }
+        }
+        heading("Learn a move")
+        app.terminate(); app.launch(); heading("Retold"); button("Continue")
+        heading("Learn a move"); photo("learn")
+        button("Keep current moves"); heading("Skip this move?"); button("Go back")
+        button("Glide"); heading("Replace move?"); photo("replace")
+        button("Replace Glide")
+        XCTAssertTrue(app.staticTexts["RILL learned Ripple."].waitForExistence(timeout: 5))
+        button("Continue")
+        app.terminate(); app.launch(); heading("Retold"); button("Continue")
+        pressStart(); button("Party"); button("RILL"); heading("Summary")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Ripple' AND label CONTAINS 'Level 7' AND NOT (label CONTAINS 'Glide')")).firstMatch.exists, app.debugDescription)
+        photo("trained")
+    }
     func file(_ name: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] %@", name)).firstMatch
     }
@@ -176,6 +208,7 @@ final class RetoldUITests: XCTestCase {
         button("DAWN"); heading("PC storage"); button("Back")
         pressStart(); button("Party"); heading("Party"); XCTAssertTrue(app.buttons["DAWN"].exists)
         button("PINE"); button("Make lead"); button("Back"); button("Back")
+        button("Pause"); button("Keep playing")
         app.terminate(); app.launch(); heading("Retold"); button("Continue")
         button("Pause"); button("Save transfer")
         XCTAssertTrue(app.buttons["Export updated copy"].waitForExistence(timeout: 5))
@@ -198,7 +231,7 @@ final class RetoldUITests: XCTestCase {
     func testNewProfileAndManualCheckpoint() {
         app.launchArguments = ["-retoldField", "-retoldTestSuite", "names", "-terrain", "NO"]
         app.launch(); heading("Retold"); button("New game"); heading("Introduction")
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'expedition'")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'expedition'")).firstMatch.exists)
         button("Choose names"); heading("Choose names")
         replaceField("field-1", "JUNE"); replaceField("field-2", "VEGA")
         app.textFields["field-2"].typeText("\n")
@@ -216,7 +249,7 @@ final class RetoldUITests: XCTestCase {
         tapPad("A", fallback: CGVector(dx: 0.86, dy: 0.72)); heading("Mart"); button("Back")
         pressStart(); button("Trainer card"); heading("Trainer card")
         XCTAssertTrue(app.staticTexts["JUNE"].exists,app.debugDescription)
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'VEGA' AND label CONTAINS '2800'")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'VEGA' AND label CONTAINS '2800'")).firstMatch.exists)
         photo("profile"); button("Back"); button("Bag"); heading("Bag")
         XCTAssertTrue(app.buttons["Capsule"].exists)
         XCTAssertTrue((app.buttons["Tonic"].value as? String)?.contains("2") == true)

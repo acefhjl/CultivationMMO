@@ -19,6 +19,7 @@ final class PlaySurface: UIView {
     private let sound = PlayAudio()
     private var pendingTouches: Pad = []
     private var inBattle = false
+    private var choosingMove = false
 
     func openStart() {
         session?.step(buttons: 0)
@@ -87,6 +88,11 @@ final class PlaySurface: UIView {
         }
         if revision != session.revision, let snapshot = session.panel() {
             revision = session.revision
+            // Save the victory and the eventual answer separately. Quitting
+            // during an offer must not replay the fight or silently say yes.
+            let learning = snapshot.mode == "Learn" || snapshot.mode.hasPrefix("ConfirmMove(")
+            if choosingMove != learning || (learning && !snapshot.log.isEmpty) { saveNow() }
+            choosingMove = learning
             inBattle = snapshot.foe != nil
             let overlay = snapshot.mode != "Field" || !snapshot.log.isEmpty
             fieldVisible = !overlay

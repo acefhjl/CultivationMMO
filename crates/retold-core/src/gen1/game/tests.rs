@@ -741,3 +741,82 @@ fn experience_growth_uses_cartridge_curve_and_member_summary() {
         assert!(snapshot(&g)["body"].as_str().unwrap().contains("142 to next"));
     }
 }
+
+fn win_practice_duel(g: &mut Game) {
+    for dir in [B::DOWN, B::RIGHT, B::RIGHT, B::DOWN, B::DOWN] {
+        travel(g, dir);
+    }
+    assert_eq!((g.ow.player.x, g.ow.player.y), (5, 8));
+    tap(g, B::A);
+    assert_eq!(snapshot(g)["title"], "Trainer battle");
+    for _ in 0..10 {
+        select(g, "Fight");
+        select(g, "Pulse");
+        let last = g.journey.battle.is_none();
+        if last {
+            assert!(g.ui.log.iter().any(|l| l.contains("Victory")), "{:?}", g.ui.log);
+        }
+        g.choose(0);
+        if last {
+            return;
+        }
+    }
+    panic!("practice battle did not finish");
+}
+
+#[test]
+fn learn_after_trainer_victory_relaunch_confirm_and_decline() {
+    for id in 1..=3 {
+        let mut g = fixture::demo(id);
+        g.journey.party[0].boosts = [2, 1, 3, 1];
+        win_practice_duel(&mut g);
+        let m = &g.journey.party[0];
+        assert_eq!(m.level, 7);
+        assert_eq!(m.species, 3);
+        assert_eq!(m.moves, [1, 2, 3, 4], "never silently forget a move");
+        let spent = m.pp[0];
+        assert!(spent < 30);
+        assert_eq!(snapshot(&g)["title"], "Learn a move");
+        let saved = g.save();
+        let mut resumed = fixture::demo(id);
+        assert!(resumed.load(&saved));
+        resumed.show_title(true);
+        select(&mut resumed, "Continue");
+        assert_eq!(snapshot(&resumed)["title"], "Learn a move");
+        assert!(snapshot(&resumed)["body"].as_str().unwrap().contains("Ripple"));
+        select(&mut resumed, "Glide");
+        assert_eq!(snapshot(&resumed)["title"], "Replace move?");
+        resumed.back();
+        assert_eq!(resumed.save(), saved);
+        select(&mut resumed, "Glide");
+        select(&mut resumed, "Replace Glide");
+        let m = &resumed.journey.party[0];
+        assert_eq!(m.moves, [1, 2, 5, 4]);
+        assert_eq!(m.pp, [spent, 12, 15, 20]);
+        assert_eq!(m.boosts, [2, 1, 0, 1]);
+        assert!(resumed.ui.log[0].contains("Ripple"));
+        resumed.choose(0);
+        assert_eq!(resumed.ui.page, ui::Page::Field);
+        let accepted = resumed.save();
+        assert!(resumed.load(&accepted));
+        assert_eq!(resumed.ui.page, ui::Page::Field);
+        tap(&mut resumed, B::START);
+        select(&mut resumed, "Party");
+        select(&mut resumed, "RILL");
+        assert!(snapshot(&resumed)["body"]
+            .as_str()
+            .unwrap()
+            .contains("Ripple    15 PP"));
+        tap(&mut g, B::B);
+        assert_eq!(snapshot(&g)["title"], "Skip this move?");
+        select(&mut g, "Go back");
+        assert_eq!(g.save(), saved);
+        select(&mut g, "Keep current moves");
+        select(&mut g, "Skip Ripple");
+        g.choose(0);
+        assert_eq!(g.ui.page, ui::Page::Field);
+        assert_eq!(g.journey.party[0].moves, [1, 2, 3, 4]);
+        assert_eq!(g.journey.party[0].boosts, [2, 1, 3, 1]);
+        assert!(g.journey.beaten.contains(&(g.map_id(), 3)));
+    }
+}

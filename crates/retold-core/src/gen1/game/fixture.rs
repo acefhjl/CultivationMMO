@@ -116,10 +116,19 @@ pub fn demo(id: u8) -> Game {
         &[0x54, 0x82, 10, 4],
     );
     put(P::new(14, 0x4000), &[1, 0, 48, 3, 255, 30, 2, 10, 0, 3, 255, 12]);
-    let mut names = text::encode("Pulse");
-    names.push(0x50);
-    names.extend(text::encode("Boost"));
-    names.push(0x50);
+    // This practice duel takes Ember from level 6 to 7. The learner already
+    // has four moves, so the player must choose whether to keep Ripple.
+    put(
+        P::new(14, 0x400c),
+        &[3, 12, 0, 3, 255, 10, 4, 11, 0, 3, 255, 20, 5, 0, 66, 3, 255, 15],
+    );
+    put(P::new(14, if yellow { 0x71e5 } else { 0x705c }), &[0, 0x7a]);
+    put(P::new(14, 0x7a00), &[1, 7, 3, 0, 4, 3, 6, 4, 7, 5, 0]);
+    let mut names = Vec::new();
+    for label in ["Pulse", "Boost", "Glide", "Brace", "Ripple"] {
+        names.extend(text::encode(label));
+        names.push(0x50);
+    }
     put(P::new(if yellow { 47 } else { 44 }, 0x4000), &names);
     let mut items = vec![];
     for i in 1..=20 {

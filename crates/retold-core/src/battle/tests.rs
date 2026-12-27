@@ -75,13 +75,19 @@ fn leveling_evolution_preserves_spent_pp_and_trainer_sends_next() {
     assert_eq!(battle.sides[1], Side::default());
     assert_eq!(party[0].level, 5);
     assert_eq!(party[0].species, 2);
-    assert_eq!(party[0].moves, [50, 1, 60, 29]);
+    assert_eq!(party[0].moves, [100, 50, 1, 60]);
+    assert_eq!(party[0].pending_moves, [29]);
+    let before = (battle.clone(), party.clone());
+    assert_eq!(battle.turn(&Lab, &mut party, HIT).0, Outcome::Invalid);
+    assert!(!party[0].resolve_move(&Lab, 29, Some(4)));
+    assert!(!party[0].resolve_move(&Lab, 77, None));
+    assert_eq!((&battle, &party), (&before.0, &before.1));
+    assert!(party[0].resolve_move(&Lab, 29, Some(3)));
+    assert_eq!(party[0].moves, [100, 50, 1, 29]);
+    assert!(!party[0].resolve_move(&Lab, 29, Some(0)));
     assert!(log.iter().any(|s| s.contains("Act-29")));
     assert!(log.iter().any(|s| s.contains("Spec-2")));
-    assert_eq!(
-        battle.turn(&Lab, &mut party, Action::Move(3)).0,
-        Outcome::Won
-    );
+    assert_eq!(battle.turn(&Lab, &mut party, Action::Move(3)).0, Outcome::Won);
     assert_eq!(party[0].pp[3], 11);
     assert_eq!(battle.turn(&Lab, &mut party, HIT).0, Outcome::Invalid);
 }
@@ -268,7 +274,7 @@ fn all_effect_bytes_extreme_stats_are_bounded() {
 }
 
 #[test]
-fn learning_rotates_pp_with_skills_without_refilling() {
+fn learning_replaces_only_the_selected_move_without_refilling_others() {
     let mut member = Member::new(&Lab, 1, 4);
     member.pp = [1, 7, 4, 0];
     member.hp -= 2;
@@ -277,7 +283,9 @@ fn learning_rotates_pp_with_skills_without_refilling() {
     let mut party = [member];
     let mut b = Battle::new(vec![target], true, 5);
     assert_eq!(b.turn(&Lab, &mut party, HIT).0, Outcome::Won);
-    assert_eq!(party[0].pp, [7, 4, 0, 12]);
+    assert_eq!(party[0].pp, [0, 7, 4, 0]);
+    assert!(party[0].resolve_move(&Lab, 29, Some(1)));
+    assert_eq!(party[0].pp, [0, 12, 4, 0]);
     assert_eq!(party[0].hp, party[0].stats[0] - 2);
 }
 
@@ -293,4 +301,27 @@ fn residual_knockout_and_recoil_do_not_revive_a_fainted_member() {
     b.foes[0].hp = 1;
     assert_eq!(b.turn(&Lab, &mut p, HIT).0, Outcome::Lost);
     assert_eq!(p[0].hp, 0);
+}
+
+#[test]
+fn fill_gaps_then_queue_new_offers_in_order_even_across_evolution() {
+    let mut m = Member::new(&Lab, 1, 4);
+    m.moves[1] = 0;
+    m.pp[1] = 0;
+    let set = Species {
+        moves: vec![(4, 41), (4, 50), (4, 41), (4, 44), (4, 0)],
+        ..Default::default()
+    };
+    m.learn_at_level(&Lab, &set, &mut vec![]);
+    assert_eq!(m.moves, [100, 41, 1, 60]);
+    assert_eq!(m.pp[1], 12);
+    assert_eq!(m.pending_moves, [50, 44]);
+    m.reward(&Lab, &Member::new(&Lab, 2, 5), true, &mut vec![]);
+    assert_eq!(m.species, 2);
+    assert_eq!(m.pending_moves, [50, 44, 29]);
+    assert!(m.resolve_move(&Lab, 50, None));
+    assert!(m.resolve_move(&Lab, 44, Some(0)));
+    assert!(m.resolve_move(&Lab, 29, Some(2)));
+    assert_eq!(m.moves, [44, 41, 29, 60]);
+    assert!(m.pending_moves.is_empty());
 }
