@@ -12,7 +12,25 @@ case "$arch" in
 esac
 if [[ ${1:-} == boot ]]; then
 mkdir -p build
-phone=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; phones=[p for os,ps in json.load(sys.stdin)["devices"].items() if "iOS" in os for p in ps];print(next(p["udid"] for name in ["iPhone 16 Pro","iPhone 17 Pro","iPhone 17"] for p in phones if p["name"]==name))')
+# A runtime visible to simctl may not be eligible for this particular
+# scheme. Pick the newest matching iPhone from Xcode's eligible list.
+xcodebuild -project Retold.xcodeproj -scheme Retold -showdestinations 2>&1 | tee build/destinations.log
+phone=$(python3 - <<'PY'
+from pathlib import Path
+import re
+text = Path('build/destinations.log').read_text().split('Ineligible destinations')[0]
+options=[]
+for line in text.splitlines():
+    if 'platform:iOS Simulator' not in line: continue
+    device = re.search(r'name:\s*iPhone (16 Pro|17 Pro|17)\s*[,}]',line)
+    uid = re.search(r'id:\s*([0-9A-Fa-f-]{36})',line)
+    os = re.search(r'OS:\s*([0-9.]+)',line)
+    if uid and device and os:
+        options.append((tuple(map(int,os[1].split('.'))),device[1],uid[1]))
+if not options: raise SystemExit('No compatible simulator found by Xcode')
+print(max(options)[2])
+PY
+)
 echo "$phone" > build/device
 xcrun simctl boot "$phone" || true
 exit 0
@@ -47,7 +65,10 @@ xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --b
 exit 0
 fi
 status=0
-xcodebuild -project Retold.xcodeproj -scheme Retold -configuration Debug -destination "platform=iOS Simulator,id=$phone" -sdk iphonesimulator ARCHS="$arch" -derivedDataPath build/Sim -resultBundlePath build/Tests.xcresult -parallel-testing-enabled NO -maximum-test-execution-time-allowance 420 CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- -test-timeouts-enabled YES test-without-building 2>&1 | tee build/simulator.log | grep -Ei 'error:|test case|test suite|failed|build succeeded|testing started|warning:|test succeeded' || status=$?
+# Run the exact UI test bundle just compiled for this host.
+testplan=$(find build/Sim/Build/Products -name '*.xctestrun' -print | head -1)
+test -n "$testplan"
+xcodebuild -xctestrun "$testplan" -destination "platform=iOS Simulator,id=$phone" -destination-timeout 120 -resultBundlePath build/Tests.xcresult -parallel-testing-enabled NO -maximum-test-execution-time-allowance 420 -test-timeouts-enabled YES test-without-building 2>&1 | tee build/simulator.log | grep -Ei 'error:|test case|test suite|failed|build succeeded|testing started|warning:|test succeeded' || status=$?
 if [ -d build/Tests.xcresult ]; then
     xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/export
     python3 - <<'PY'

@@ -121,4 +121,5 @@ jobs:
             native/ios/build/pictures/
             native/ios/build/simulator.log
             native/ios/build/compile.log
+            native/ios/build/destinations.log
           retention-days: 3
