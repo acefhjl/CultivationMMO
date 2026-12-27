@@ -35,6 +35,24 @@ final class PlaySurface: UIView {
         return true
     }
 
+    func restore(_ bytes: Data) -> Bool {
+        guard let session, let game else { return false }
+        let backup = session.save()
+        let native = bytes.starts(with: [82, 84, 76, 68])
+        guard (native ? session.load(bytes) : session.readBattery(bytes)) else { return false }
+        do {
+            if !native { try Cartridges.shared.keepSource(game, data: bytes) }
+            try Cartridges.shared.replaceResume(game, data: session.save())
+        } catch {
+            _ = session.load(backup)
+            return false
+        }
+        history.removeAll()
+        updatePanel()
+        draw()
+        return true
+    }
+
     func updatePanel() {
         guard let session, let game else { return }
         let request = session.request()

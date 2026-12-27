@@ -38,9 +38,9 @@ final class RetoldUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
         photo("settings")
         let voxel = app.switches["Voxel terrain"].firstMatch
-        if !voxel.isHittable {app.swipeUp(); Thread.sleep(forTimeInterval: 0.5)}
+        if !voxel.exists || !voxel.isHittable {app.swipeUp(); Thread.sleep(forTimeInterval: 0.5)}
         XCTAssertTrue(voxel.waitForExistence(timeout: 5))
-        if voxel.value as? String != "1" { voxel.switches.firstMatch.exists ? voxel.switches.firstMatch.tap() : voxel.tap() }
+        if voxel.value as? String != "1" { voxel.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.5)).tap() }
         XCTAssertTrue(app.sliders["Camera tilt"].waitForExistence(timeout: 4))
         button("Done")
         XCTAssertTrue(app.navigationBars["Retold"].waitForExistence(timeout: 5))
@@ -73,6 +73,9 @@ final class RetoldUITests: XCTestCase {
         pressStart(); button("Bag"); heading("Bag")
         XCTAssertFalse(app.buttons["Tonic"].exists)
         button("Back"); button("Back")
+        button("Pause"); button("Save transfer")
+        XCTAssertTrue(app.buttons["Import save"].waitForExistence(timeout: 6))
+        photo("transfer"); button("Done")
         button("Pause"); button("Keep playing")
         app.terminate(); app.launch(); heading("Retold"); button("Continue"); pressStart()
         button("Trainer card"); heading("Trainer card")

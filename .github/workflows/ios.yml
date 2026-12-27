@@ -92,8 +92,15 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Run iPhone UI tests with an original test field
-        run: bash native/ios/check-simulator.sh
+      - name: Compile simulator and UI tests
+        timeout-minutes: 5
+        run: bash native/ios/check-simulator.sh build
+      - name: Launch and photograph on the iPhone simulator
+        timeout-minutes: 4
+        run: bash native/ios/check-simulator.sh warm
+      - name: Run menu, settings, storage and persistence checks
+        timeout-minutes: 6
+        run: bash native/ios/check-simulator.sh test
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -101,4 +108,5 @@ jobs:
           path: |
             native/ios/build/pictures/
             native/ios/build/simulator.log
+            native/ios/build/compile.log
           retention-days: 3

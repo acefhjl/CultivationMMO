@@ -63,7 +63,8 @@ final class Cartridges: ObservableObject {
         do { try data.write(to: manualURL(g), options: .atomic); return true } catch { return false }
     }
 
-    func forgetResume(_ g: Game) {
-        try? FileManager.default.removeItem(at: resumeURL(g))
-    }
+    private func sourceURL(_ g: Game) -> URL { saveFolder.appendingPathComponent("\(g.rawValue).source") }
+    func source(_ g: Game) -> Data? { try? Data(contentsOf: sourceURL(g)) }
+    func keepSource(_ g: Game, data: Data) throws { try data.write(to: sourceURL(g), options: .atomic) }
+    func replaceResume(_ g: Game, data: Data) throws { try data.write(to: resumeURL(g), options: .atomic) }
 }

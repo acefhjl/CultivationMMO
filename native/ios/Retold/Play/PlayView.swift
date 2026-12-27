@@ -10,6 +10,7 @@ struct PlayView: View {
     @State private var showMenu = false
     @State private var showSettings = false
     @State private var leaving = false
+    @State private var transfers = false
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -56,6 +57,7 @@ struct PlayView: View {
         .confirmationDialog("Paused", isPresented: $showMenu, titleVisibility: .visible) {
             Button("Keep playing") { surface.running = true }
             Button("Settings") { showSettings = true }
+            Button("Save transfer") { transfers = true }
             Button("Back to games") {
                 leaving = true
                 surface.saveNow()
@@ -64,7 +66,10 @@ struct PlayView: View {
         }
         .onChange(of: showMenu) { open in
             // Closing the menu by tapping outside it carries on playing.
-            if !open && !showSettings && !leaving && failed == nil { surface.running = true }
+            if !open && !showSettings && !transfers && !leaving && failed == nil { surface.running = true }
+        }
+        .sheet(isPresented: $transfers, onDismiss: { surface.running = true }) {
+            TransferView(game: game, surface: surface)
         }
         .sheet(isPresented: $showSettings, onDismiss: {
             surface.applySettings()

@@ -2,17 +2,33 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
+if [[ ${1:-} == build ]]; then
 rustup target add aarch64-apple-ios-sim
 cargo build --locked --target aarch64-apple-ios-sim --features simulator-fixture --release -p retold-ffi
 mkdir -p build/lib build/pictures
 cp ../../target/aarch64-apple-ios-sim/release/libretold_ffi.a build/lib/
 xcodegen generate
 phone=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; phones=[p for os,ps in json.load(sys.stdin)["devices"].items() if "iOS" in os for p in ps];print(next(p["udid"] for name in ["iPhone 16 Pro","iPhone 17 Pro","iPhone 17"] for p in phones if p["name"]==name))')
+echo "$phone" > build/device
 xcrun simctl boot "$phone" || true
+xcodebuild -project Retold.xcodeproj -scheme Retold -configuration Debug -destination "platform=iOS Simulator,id=$phone" -sdk iphonesimulator -derivedDataPath build/Sim CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- build-for-testing 2>&1 | tee build/compile.log | grep -Ei 'error:|failed|succeeded|warning:'
+exit 0
+fi
+phone=$(cat build/device)
+if [[ ${1:-} == warm ]]; then
 xcrun simctl bootstatus "$phone" -b
 xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3
+app=build/Sim/Build/Products/Debug-iphonesimulator/Retold.app
+xcrun simctl install "$phone" "$app"
+xcrun simctl launch "$phone" dev.retold.app -retoldField
+sleep 8
+xcrun simctl io "$phone" screenshot --type=png build/warm.png
+sips -Z 874 build/warm.png --out build/pictures/title.png
+xcrun simctl terminate "$phone" dev.retold.app || true
+exit 0
+fi
 status=0
-xcodebuild -project Retold.xcodeproj -scheme Retold -configuration Debug -destination "platform=iOS Simulator,id=$phone" -sdk iphonesimulator -derivedDataPath build/Sim -resultBundlePath build/Tests.xcresult -parallel-testing-enabled NO -maximum-test-execution-time-allowance 180 CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- test 2>&1 | tee build/simulator.log | grep -Ei 'error:|test case|test suite|failed|build succeeded|testing started|warning:|test succeeded' || status=$?
+xcodebuild -project Retold.xcodeproj -scheme Retold -configuration Debug -destination "platform=iOS Simulator,id=$phone" -sdk iphonesimulator -derivedDataPath build/Sim -resultBundlePath build/Tests.xcresult -parallel-testing-enabled NO -maximum-test-execution-time-allowance 180 CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- -test-timeouts-enabled YES test-without-building 2>&1 | tee build/simulator.log | grep -Ei 'error:|test case|test suite|failed|build succeeded|testing started|warning:|test succeeded' || status=$?
 if [ -d build/Tests.xcresult ]; then
     xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/export
     python3 - <<'PY'
@@ -25,5 +41,8 @@ for test in json.loads((out/'manifest.json').read_text()):
   if match:subprocess.run(['sips','-Z','874',str(f),'--out',str(pictures/(match[1]+'.png'))],check=True)
   elif f.suffix.lower() in ['.png','.jpeg','.jpg']:shutil.copy(f,pictures/f.name)
 PY
+fi
+if [[ $status -ne 0 ]]; then
+  xcrun simctl io "$phone" screenshot --type=png build/pictures/last.png || true
 fi
 exit "$status"

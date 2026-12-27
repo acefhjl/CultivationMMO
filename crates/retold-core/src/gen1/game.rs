@@ -11,6 +11,7 @@ mod play;
 #[cfg(test)]
 mod tests;
 mod ui;
+mod transfer;
 
 use dialogue::{After, Progress};
 use std::collections::HashMap;

@@ -248,3 +248,29 @@ pub extern "C" fn retold_fixture(id: u8) -> *mut RetoldSession {
     })
     .unwrap_or(std::ptr::null_mut())
 }
+
+/// Read or update only a *copy* of a battery save passed by the caller.
+#[no_mangle]
+pub extern "C" fn retold_import_battery(s: *mut RetoldSession, source: *const u8, len: usize) -> i32 {
+    play(s, 0, |g| g.import_battery(bytes(source, len)) as i32)
+}
+#[no_mangle]
+pub extern "C" fn retold_patch_battery(
+    s: *mut RetoldSession,
+    source: *const u8,
+    len: usize,
+    out: *mut u8,
+    cap: usize,
+) -> i32 {
+    play(s, 0, |g| {
+        if out.is_null() || cap != 32768 || len != 32768 {
+            return 0;
+        }
+        let Some(copy) = g.patch_battery(bytes(source, len)) else {
+            return 0;
+        };
+        // SAFETY: the app allocated a separate buffer of exactly cap bytes.
+        unsafe { std::ptr::copy_nonoverlapping(copy.as_ptr(), out, cap) };
+        1
+    })
+}
