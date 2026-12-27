@@ -1,34 +1,25 @@
-# Status
+# Integration status
 
-"Done" means the owner saw it work on his phone. Everything below is built and checked on the
-desk (desk tool pictures, compared with the real game on cBoy), not yet on a phone.
+The owner confirmed import and movement in the first three titles. No interim owner
+installations are required. The Plan tab, not a successful package build, records completion.
 
-## Built, not on a phone yet (first build)
-- Cartridge check by SHA-1 for all 11 games; .zip files are opened to find the cartridge.
-- Red, Blue, Yellow overworld: all 248/249 maps load and run with no crash (desk sweep).
-  Map edges join seamlessly, doors fade, stairs and mats warp, ledges hop, people wander within
-  the original's limits and turn to face you, items and hidden-at-start people follow the
-  original's starting table. Water and flowers animate.
-- Text box: letters one by one at the chosen speed, arrow, paragraphs, scrolling. Signs and
-  plain-text people talk (Red: 479 of the map texts show words; the rest need the game's own
-  scripts rebuilt).
-- Colours: Super Game Boy set per town (the original's choice), classic green, grey.
-- Widescreen: the view fills the phone in portrait and landscape (or the original 20x18).
-- Settings: text speed, hold to speed text, walking speed, hold B to run and its speed, colours,
-  screen fill, sharp or smooth pixels, door fades, button size, see-through, vibration, keep touch
-  buttons with a controller.
-- Controllers (MFi, Xbox, PlayStation, Switch pads) and keyboards. Resume where you left off.
+## Integrated for internal testing
 
-## Not built yet
-- Start menu and everything in it, the title screen, Oak's speech and naming.
-- Sound and music.
-- Battles, wild encounters, trainers.
-- Map scripts (Oak stopping you at the grass, events, gates). Bikes, surfing, HMs.
-- People whose words come from the game's own code.
-- Gold to Emerald.
+- Cartridge library, overworld, dialogue and startup event; title, introductions read
+  from a loaded file, names, Start menu, trainer card, party, index and inventory.
+- Field pickups, PC storage and buying/selling. Active-party healing, wild encounters,
+  trainer teams, capturing, experience, some status and move effects and level growth.
+- Versioned Retold saves, old resume migration, manual save, quick save, rewind, and
+  profile editing. Battery saves: profile, location, items and active party import;
+  export patches a matching source copy without replacing map scripts or box data.
+- Optional companion trail and mood responses, extra palette option, voxel terrain,
+  zoom, tilt, appearance selection, local JSON mods and rule controls.
+- Original synthesized area loops and effects with separate volume and low-pass controls.
 
-## Next up
-1. Owner tests the first build (TESTING.md).
-2. Milestone 2 (PLAN.md): title screen, Oak's speech, naming, start menu, bag, party, saving,
-   items on the ground, PCs, marts, and the people whose words come from scripts.
-3. Milestone 3: sound. Then battles.
+## Not complete
+
+No commercial cartridges or original audio have been provided to the build project.
+Synthetic tests are not verification of the loaded game data. Original music playback,
+full move and event coverage, complete cartridge save interchange, online trading and
+battles, and the eight later titles are not complete. Never present an unavailable title
+as playable just because the file was recognized.

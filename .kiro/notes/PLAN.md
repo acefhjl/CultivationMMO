@@ -1,8 +1,9 @@
 # Retold: the plan
 
 Owner's answers, 24 October 2026: Kiro picks the name, fresh code that is all ours, every game
-G1R has, better in every way and more. Milestones go in this order; each ends with an .ipa the
-owner can try. Small choices made without asking are marked *(Kiro's pick)* so he can change them.
+G1R has, better in every way and more. These are development milestones, not installation
+checkpoints. Run checks internally and keep phone testing for one combined build at the end.
+Small choices made without asking are marked *(Kiro's pick)* so he can change them.
 
 ## Engine shape *(Kiro's pick)*
 - `crates/retold-core`: the game, in Rust. Reads the player's cartridge file, rebuilds each
