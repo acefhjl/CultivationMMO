@@ -46,14 +46,6 @@ cp "../../target/$target/release/libretold_ffi.a" build/lib/
 exit 0
 fi
 if [[ ${1:-} == build ]]; then
-# Expose only the test app's Documents folder to the real Files provider.
-# No debug files or document-sharing settings in the signed device product.
-python3 - <<'PYDOCS'
-from pathlib import Path
-p=Path('project.yml')
-s=p.read_text().replace('        LSRequiresIPhoneOS: true','        LSRequiresIPhoneOS: true\n        UIFileSharingEnabled: true\n        LSSupportsOpeningDocumentsInPlace: true')
-p.write_text(s)
-PYDOCS
 xcodegen generate
 xcodebuild -project Retold.xcodeproj -scheme Retold -configuration Debug -destination "generic/platform=iOS Simulator" -sdk iphonesimulator ARCHS="$arch" -derivedDataPath build/Sim CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- build-for-testing 2>&1 | tee build/compile.log | grep -Ei 'error:|failed|succeeded|warning:'
 exit 0

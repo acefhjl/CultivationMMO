@@ -216,8 +216,13 @@ final class RetoldUITests: XCTestCase {
             if !entry.exists, let folder = pickerItem("Retold") { folder.tap() }
         }
         XCTAssertTrue(entry.exists || entry.waitForExistence(timeout: 15),app.debugDescription)
-        photo("picker")
-        guard let item = pickerItem(name) else { XCTFail("Not a visible file: \(app.debugDescription)"); return }
+        if name == "Red-copy" {
+            for expected in ["June.sav", "Red-copy.sav", "Red-copy-2.sav"] {
+                XCTAssertTrue(app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@", expected)).firstMatch.exists, app.debugDescription)
+            }
+            photo("copies")
+        } else { photo("picker") }
+        guard let item = pickerItem(name + ".sav") else { XCTFail("Not a visible file: \(app.debugDescription)"); return }
         item.tap()
         if let open = pickerItem("Open"), open.isEnabled { open.tap() }
         button("Replace auto-resume")
@@ -238,16 +243,10 @@ final class RetoldUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Export updated copy"].waitForExistence(timeout: 5))
         photo("cartridge")
         button("Export updated copy")
-        // The toolbar appears before the file provider has finished loading.
-        // The underlying form also remains in the tree while Files is open.
-        let save = app.buttons["Save"].firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 60), app.debugDescription)
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true AND isHittable == true"), object: save)
-        XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 40), .completed, app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["exported-Red-copy.sav"].waitForExistence(timeout: 12), app.debugDescription)
         photo("export")
-        save.tap()
-        let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: app.buttons["Import save"].firstMatch)
-        XCTAssertEqual(XCTWaiter().wait(for: [returned], timeout: 60), .completed, app.debugDescription)
+        button("Export updated copy")
+        XCTAssertTrue(app.descendants(matching: .any)["exported-Red-copy-2.sav"].waitForExistence(timeout: 12), app.debugDescription)
         // Prove the copy itself contains the changes by first returning to
         // the untouched source and verifying the original party order.
         importFile("June")
