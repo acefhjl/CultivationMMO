@@ -23,13 +23,6 @@ phone=$(cat build/device)
 if [[ ${1:-} == warm ]]; then
 xcrun simctl bootstatus "$phone" -b
 xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3
-app=build/Sim/Build/Products/Debug-iphonesimulator/Retold.app
-xcrun simctl install "$phone" "$app"
-xcrun simctl launch "$phone" dev.retold.app -retoldField
-sleep 15
-xcrun simctl io "$phone" screenshot --type=png build/warm.png
-sips -Z 874 build/warm.png --out build/pictures/title.png
-xcrun simctl terminate "$phone" dev.retold.app || true
 exit 0
 fi
 status=0

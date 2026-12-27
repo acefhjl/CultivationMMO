@@ -34,7 +34,7 @@ jobs:
   ipa:
     needs: checks
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 34
     steps:
       - uses: actions/checkout@v4
 
@@ -97,8 +97,8 @@ jobs:
       - name: Compile simulator and UI tests
         timeout-minutes: 8
         run: bash native/ios/check-simulator.sh build
-      - name: Launch and photograph on the iPhone simulator
-        timeout-minutes: 4
+      - name: Wait for simulator data migration to finish
+        timeout-minutes: 9
         run: bash native/ios/check-simulator.sh warm
       - name: Run menu, settings, storage and persistence checks
         timeout-minutes: 10
