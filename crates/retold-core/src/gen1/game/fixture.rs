@@ -95,6 +95,38 @@ pub fn demo(id: u8) -> Game {
             &[0xdb, 0x6f, 0x36, 0x4f, 0xb0, 0x39, 0x87, 0x24],
         );
     }
+    if yellow {
+        // A little diamond-shaped lantern with a floating wick. These test
+        // frames and the second palette are entirely original to this room.
+        for frame in 0..6 {
+            let mut bytes = vec![];
+            for q in 0..4 {
+                for row in 0..8 {
+                    let (mut lo, mut hi) = (0u8, 0u8);
+                    for col in 0..8 {
+                        let x = ((q % 2 * 8 + col) * 2i32 - 15).abs();
+                        let y = (q / 2 * 8 + row) * 2i32 - 17 + if frame < 3 { 0 } else { 2 };
+                        let ink = match (x, y, x + y.abs()) {
+                            (1, -15, _) => 3,
+                            (_, _, 12) => 3,
+                            (1, _, 0..=10) => 1,
+                            (_, _, 0..=10) => 2,
+                            _ => 0,
+                        };
+                        lo = (lo << 1) | (ink & 1);
+                        hi = (hi << 1) | (ink >> 1);
+                    }
+                    bytes.extend([lo, hi]);
+                }
+            }
+            put(P::new(0x3f, 0x67ef + frame * 64), &bytes);
+        }
+        let palette = data::overworld_palette_id(l, m as u8, 0, l.pallet_town);
+        put(
+            P::new(0x1c, 0x6af9 + 8 * u16::from(palette)),
+            &[0xff, 0x77, 0x5f, 0x2f, 0x2b, 0x3a, 0x83, 0x20],
+        );
+    }
     put(l.ledge_tiles, &[255]);
     put(l.door_tile_id_pointers, &[255]);
     put(l.tile_pair_collisions_land, &[255]);

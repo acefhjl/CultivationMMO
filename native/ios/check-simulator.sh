@@ -17,11 +17,17 @@ echo "$phone" > build/device
 xcrun simctl boot "$phone" || true
 exit 0
 fi
-if [[ ${1:-} == build ]]; then
+if [[ ${1:-} == engine ]]; then
+# Do not compile the engine during the simulator's first-boot migrations.
+# Avoid device-only whole-program optimization in the simulator debug build.
 rustup target add "$target"
+export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 cargo build --locked --target "$target" --features simulator-fixture --release -p retold-ffi
 mkdir -p build/lib build/pictures
 cp "../../target/$target/release/libretold_ffi.a" build/lib/
+exit 0
+fi
+if [[ ${1:-} == build ]]; then
 # Expose only the test app's Documents folder to the real Files provider.
 # No debug files or document-sharing settings in the signed device product.
 python3 - <<'PYDOCS'
@@ -31,8 +37,7 @@ s=p.read_text().replace('        LSRequiresIPhoneOS: true','        LSRequiresIP
 p.write_text(s)
 PYDOCS
 xcodegen generate
-phone=$(cat build/device)
-xcodebuild -project Retold.xcodeproj -scheme Retold -configuration Debug -destination "platform=iOS Simulator,id=$phone" -sdk iphonesimulator ARCHS="$arch" -derivedDataPath build/Sim CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- build-for-testing 2>&1 | tee build/compile.log | grep -Ei 'error:|failed|succeeded|warning:'
+xcodebuild -project Retold.xcodeproj -scheme Retold -configuration Debug -destination "generic/platform=iOS Simulator" -sdk iphonesimulator ARCHS="$arch" -derivedDataPath build/Sim CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- build-for-testing 2>&1 | tee build/compile.log | grep -Ei 'error:|failed|succeeded|warning:'
 exit 0
 fi
 phone=$(cat build/device)

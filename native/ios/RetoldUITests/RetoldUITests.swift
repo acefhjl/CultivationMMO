@@ -133,6 +133,19 @@ final class RetoldUITests: XCTestCase {
         app.launch(); heading("Retold"); button("Continue")
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 8))
     }
+    func testCompanionAndPaletteAfterRelaunch() {
+        app.launchArguments = ["-retoldField", "-retoldTestSuite", "trail", "-colors", "3", "-terrain", "NO", "-follower", "YES"]
+        app.launch(); heading("Retold"); button("Continue")
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 8))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.75)).tap()
+        Thread.sleep(forTimeInterval: 1)
+        photo("lantern")
+        button("Pause"); button("Keep playing")
+        app.terminate(); app.launch(); heading("Retold"); button("Continue")
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 8))
+        photo("resumedlantern"); pressStart(); button("Trainer card")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Steps      1'")).firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    }
     func testWildBattleAndCapture() {
         launchField("battle")
         for direction in [CGVector(dx: 0.25, dy: 0.81)] + Array(repeating: CGVector(dx: 0.37, dy: 0.75), count: 3) {

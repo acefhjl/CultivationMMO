@@ -54,7 +54,6 @@ pub struct Game {
     journey: journey::Journey,
     battery: Option<Vec<u8>>,
     ui: ui::Ui,
-    trail: Option<(i32, i32)>,
     prev: Buttons,
     fade: Option<Fade>,
     player_name: Vec<u8>,
@@ -97,7 +96,6 @@ impl Game {
             journey: Default::default(),
             battery: None,
             ui: Default::default(),
-            trail: None,
             prev: Buttons::empty(),
             fade: None,
             player_name: text::encode("RED"),
@@ -219,6 +217,9 @@ impl Game {
             has_partner: self.progress.has_partner(),
         };
         let before = (self.map_id(), self.ow.player.x, self.ow.player.y);
+        // The player can start a second step on the frame a seam is crossed.
+        // Remember the direction of the step that is actually finishing.
+        let arrival = self.ow.player.step.map(|s| s.dir);
         let ev = self.ow.frame(&self.rom, self.lay, &input, &motion, talking);
 
         if let Some(tb) = &mut self.textbox {
@@ -234,10 +235,9 @@ impl Game {
 
         if before.0 != self.map_id() {
             self.apply_objects();
-            self.trail = None;
         }
         if !talking && before != (self.map_id(), self.ow.player.x, self.ow.player.y) {
-            self.stepped(before, matches!(ev, Event::None));
+            self.stepped(before, arrival, matches!(ev, Event::None));
         }
         match ev {
             Event::Talk { text, npc } => self.interaction(text, npc),
@@ -269,7 +269,7 @@ impl Game {
     fn take_warp(&mut self, map: u8, warp: u8) {
         if self.ow.take_warp(&self.rom, self.lay, map, warp) {
             self.apply_objects();
-            self.trail = None;
+            self.journey.trail = None;
             self.load_sprites();
         }
     }
@@ -346,7 +346,7 @@ impl Game {
             return false;
         }
         self.apply_objects();
-        self.trail = None;
+        self.journey.trail = None;
         self.load_sprites();
         self.render();
         true

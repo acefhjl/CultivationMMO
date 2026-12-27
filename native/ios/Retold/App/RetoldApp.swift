@@ -20,7 +20,7 @@ struct RetoldApp: App {
             Group {
                 #if DEBUG && targetEnvironment(simulator)
                 if ProcessInfo.processInfo.arguments.contains("-retoldField") {
-                    PlayView(game: .red)
+                    PlayView(game: UserDefaults.standard.string(forKey: "retoldTestSuite") == "trail" ? .yellow : .red)
                 } else {
                     LibraryView()
                 }

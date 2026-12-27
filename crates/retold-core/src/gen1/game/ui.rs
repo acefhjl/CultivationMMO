@@ -222,7 +222,6 @@ impl Game {
             self.progress = super::Progress::Exploring;
             self.after = super::After::Close;
             self.textbox = None;
-            self.trail = None;
             self.fade = None;
             self.load_sprites();
         } else {

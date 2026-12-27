@@ -262,7 +262,7 @@ impl Npc {
     }
 
     /// Where it is, or where it's stepping to.
-    fn occupies(&self, x: i32, y: i32) -> bool {
+    pub(super) fn occupies(&self, x: i32, y: i32) -> bool {
         if self.x == x && self.y == y {
             return true;
         }

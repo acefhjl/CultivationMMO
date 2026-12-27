@@ -323,7 +323,7 @@ impl Game {
             return;
         }
         self.ow.last_map = self.lay.pallet_town;
-        self.trail = None;
+        self.journey.trail = None;
         self.ow.player.facing = Dir::Up;
         self.progress = Progress::Choosing;
         self.update_lab();

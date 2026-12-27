@@ -214,18 +214,26 @@ impl Member {
         true
     }
 
-    fn reward(&mut self, c: &impl Catalog, foe: &Self, trainer: bool, log: &mut Vec<String>) {
+    fn reward(&mut self, c: &impl Catalog, foe: &Self, trainer: bool, shares: u32, log: &mut Vec<String>) {
+        let info = c.species(foe.species);
+        // Effort accumulates independently of the XP cap. The next stat
+        // calculation keeps the member's genes, including on imported teams.
+        let training = self.training.get_or_insert_with(Training::default);
+        for (effort, base) in training.effort.iter_mut().zip(info.stats) {
+            *effort = effort.saturating_add((u32::from(base) / shares) as u16);
+        }
+        let training = training.clone();
         if self.level >= LEVEL_CAP {
             return;
         }
-        let raw = u32::from(foe.level) * u32::from(c.species(foe.species).reward);
-        let gain = (raw * if trainer { 3 } else { 2 } / 12).max(1);
+        let raw = u32::from(foe.level) * u32::from(info.reward);
+        let gain = (raw * if trainer { 3 } else { 2 } / (12 * shares)).max(1);
         self.xp = self
             .xp
             .max(c.min_experience(self.species, self.level))
             .saturating_add(gain)
             .min(c.min_experience(self.species, LEVEL_CAP));
-        log.push(format!("Gained {gain} XP."));
+        log.push(format!("{} gained {gain} XP.", self.display_name(c)));
         while self.level < LEVEL_CAP && self.xp >= c.min_experience(self.species, self.level + 1) {
             self.level += 1;
             log.push(format!("Level {}!", self.level));
@@ -244,10 +252,7 @@ impl Member {
                 }
             }
             let old_max = self.stats[0];
-            self.stats = match &self.training {
-                Some(t) => t.stats(info.stats, self.level),
-                None => stats(info.stats, self.level),
-            };
+            self.stats = training.stats(info.stats, self.level);
             if self.hp > 0 {
                 let missing = old_max.saturating_sub(self.hp);
                 self.hp = self.stats[0].saturating_sub(missing).max(1);
@@ -320,6 +325,14 @@ pub struct Battle {
     pub sides: [Side; 2],
     pub escapes: u8,
     pub ended: bool,
+    /// Bits for teammates who have taken the field against this foe. The
+    /// lead always participates, including in saves made before this field.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub participants: u8,
+}
+
+fn is_zero(value: &u8) -> bool {
+    *value == 0
 }
 
 type ResultLog = (Outcome, Vec<String>);
@@ -342,6 +355,7 @@ impl Battle {
             sides: Default::default(),
             escapes: 0,
             ended: false,
+            participants: 0,
         }
     }
 
@@ -361,6 +375,8 @@ impl Battle {
         if self.ended
             || self.foes.is_empty()
             || party.is_empty()
+            || party.len() > 6
+            || self.participants >> party.len() != 0
             || !party.iter().chain(&self.foes).all(Member::valid)
         {
             return invalid("No battle.");
@@ -392,7 +408,10 @@ impl Battle {
                 if self.sides[0].trapped > 0 {
                     return invalid("Trapped!");
                 }
+                // The outgoing lead is now in this slot. The incoming one is
+                // counted automatically; switching back never counts twice.
                 party.swap(0, slot);
+                self.participants |= 1 << slot;
                 self.sides[0] = Side::default();
                 log.push(format!("Go, {}!", party[0].display_name(c)));
             }
@@ -468,13 +487,26 @@ impl Battle {
         }
         if self.foes[0].hp == 0 {
             log.push(format!("{} fell.", self.foes[0].display_name(c)));
-            party[0].reward(c, &self.foes[0], self.trainer, &mut log);
+            let mut eligible = self.participants | 1;
+            for (slot, m) in party.iter().enumerate() {
+                if m.hp == 0 {
+                    eligible &= !(1 << slot);
+                }
+            }
+            let shares = eligible.count_ones();
+            for (slot, m) in party.iter_mut().enumerate() {
+                if eligible & (1 << slot) != 0 {
+                    m.reward(c, &self.foes[0], self.trainer, shares, &mut log);
+                }
+            }
         }
         self.replace(c, party, log)
     }
 
     fn replace(&mut self, c: &impl Catalog, party: &mut [Member], mut log: Vec<String>) -> ResultLog {
-        if self.foes[0].hp == 0 {
+        let new_opponent = self.foes[0].hp == 0;
+        if new_opponent {
+            self.participants = 0;
             self.foes.retain(|foe| foe.hp > 0);
             if let Some(foe) = self.foes.first() {
                 log.push(format!("Next: {}!", foe.display_name(c)));
@@ -489,6 +521,9 @@ impl Battle {
                 return self.finish(Outcome::Lost, log);
             };
             party.swap(0, slot);
+            if !new_opponent {
+                self.participants |= 1 << slot;
+            }
             self.sides[0] = Side::default();
             self.sides[1].trapped = 0;
             log.push(format!("Go, {}!", party[0].display_name(c)));

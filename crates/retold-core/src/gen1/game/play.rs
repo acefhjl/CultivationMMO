@@ -17,16 +17,48 @@ impl Game {
         {
             return None;
         }
-        let (x, y) = self.trail?;
-        if !self.ow.map.inside(x, y) || self.ow.npcs.iter().any(|n| (n.x, n.y) == (x, y)) {
-            return None;
-        }
         let p = &self.ow.player;
+        let map = &self.ow.map;
+        let available = |x, y| !self.ow.npcs.iter().any(|n| n.occupies(x, y));
+        let previous = self
+            .journey
+            .trail
+            .map(|(x, y)| (i32::from(x), i32::from(y)))
+            .filter(|&(x, y)| {
+                let (dx, dy) = (p.x - x, p.y - y);
+                let distance = dx.abs() + dy.abs();
+                if !(1..=2).contains(&distance) || (dx != 0 && dy != 0) || !available(x, y) {
+                    return false;
+                }
+                // The previous tile can lie just outside the current map only
+                // when that edge actually draws the connected map.
+                let linked = map.neighbors.iter().any(|n| {
+                    let offset = 2 * n.conn.offset;
+                    let w = i32::from(n.header.width) * 2;
+                    let h = i32::from(n.header.height) * 2;
+                    match n.conn.dir {
+                        Dir::Down => y == map.height_steps() && (0..w).contains(&(x - offset)),
+                        Dir::Up => y == -1 && (0..w).contains(&(x - offset)),
+                        Dir::Right => x == map.width_steps() && (0..h).contains(&(y - offset)),
+                        Dir::Left => x == -1 && (0..h).contains(&(y - offset)),
+                    }
+                });
+                (map.inside(x, y) || linked) && map.passable(map.step_tile(x, y))
+            });
+        // A doorway, a first load or a wandering NPC can leave no previous
+        // tile. Choose a free adjacent floor without moving the player.
+        let (x, y) = previous.or_else(|| {
+            [p.facing.opposite(), Dir::Left, Dir::Right, Dir::Up, Dir::Down]
+                .into_iter()
+                .filter(|&dir| dir != p.facing)
+                .map(|dir| {
+                    let (dx, dy) = dir.delta();
+                    (p.x + dx, p.y + dy)
+                })
+                .find(|&(x, y)| map.inside(x, y) && map.passable(map.step_tile(x, y)) && available(x, y))
+        })?;
         let (dx, dy) = (p.x - x, p.y - y);
         let distance = dx.abs() + dy.abs();
-        if !(1..=2).contains(&distance) {
-            return None;
-        }
         let mut buddy = Npc::from_object(&data::ObjectEvent {
             index: 0,
             x: 0,
@@ -80,15 +112,22 @@ impl Game {
         }
         false
     }
-    pub(super) fn stepped(&mut self, before: (u8, i32, i32), can_encounter: bool) {
+    pub(super) fn stepped(&mut self, before: (u8, i32, i32), arrival: Option<Dir>, can_encounter: bool) {
         self.journey.steps = self.journey.steps.saturating_add(1);
         if self.journey.steps.is_multiple_of(128) {
             self.journey.bond = self.journey.bond.saturating_add(1);
         }
-        if before.0 == self.map_id() {
-            self.trail = Some((before.1, before.2));
-        }
         let p = &self.ow.player;
+        if self.id == GameId::Yellow && self.progress.has_partner() {
+            self.journey.trail = if before.0 == self.map_id() {
+                Some((before.1 as i16, before.2 as i16))
+            } else {
+                arrival.map(|dir| {
+                    let (dx, dy) = dir.delta();
+                    ((p.x - dx) as i16, (p.y - dy) as i16)
+                })
+            };
+        }
         if !can_encounter || self.journey.party.is_empty() {
             return;
         }
@@ -239,7 +278,7 @@ impl Game {
                         .enter_map(&self.rom, self.lay, self.lay.reds_house_2f, 3, 6)
                     {
                         self.ow.last_map = self.lay.pallet_town;
-                        self.trail = None;
+                        self.journey.trail = None;
                         self.load_sprites();
                     }
                     log.push("Recovered at home.".into());

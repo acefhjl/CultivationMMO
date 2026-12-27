@@ -60,6 +60,9 @@ fn synthetic(id: GameId) -> Game {
         if map == 0 {
             put(h.offset(9), &[8, 12]); // north neighbor
             put(h.offset(21), &h.offset(0x60).addr.to_le_bytes());
+        } else if map == 12 {
+            put(h.offset(9), &[4, 0]); // south neighbor
+            put(h.offset(21), &h.offset(0x60).addr.to_le_bytes());
         }
         if ts == 0 {
             put(h.offset(0x20), &[1; 6]);
@@ -818,5 +821,162 @@ fn learn_after_trainer_victory_relaunch_confirm_and_decline() {
         assert_eq!(g.journey.party[0].moves, [1, 2, 3, 4]);
         assert_eq!(g.journey.party[0].boosts, [2, 1, 3, 1]);
         assert!(g.journey.beaten.contains(&(g.map_id(), 3)));
+    }
+}
+
+#[test]
+fn imported_training_follows_switched_party_and_round_trips_through_pc() {
+    use crate::battle::{Action, Member};
+    for id in 1..=3 {
+        let mut g = fixture::demo(id);
+        let original = transfer::battery(id);
+        assert!(g.import_battery(&original));
+        let mut foe = Member::new(&g.book(), 2, 3);
+        foe.hp = 1;
+        // Both fighters are of the same species, with distinct original stats and names.
+        let mut leads = g.journey.party.clone();
+        for m in &mut leads {
+            m.hp = m.stats[0];
+        }
+        g.journey.party = leads;
+        g.engage(vec![foe], Some((38, 3)));
+        select(&mut g, "Switch");
+        select(&mut g, "PINE");
+        let during = g.save();
+        assert!(g.export_battery().is_none());
+        let mut resumed = fixture::demo(id);
+        assert!(resumed.load(&during));
+        resumed.turn(Action::Move(0));
+        assert!(resumed.journey.battle.is_none());
+        assert_eq!(resumed.journey.party[0].nickname, "PINE");
+        assert_eq!(resumed.journey.party[1].nickname, "BIRCH");
+        let team = resumed.journey.party.clone();
+        assert_eq!(team[0].xp, team[1].xp);
+        for (i, m) in team.iter().enumerate() {
+            let training = m.training.as_ref().unwrap();
+            assert_eq!(training.genes, [0x3300, 0x3200][i]);
+            assert_eq!(training.effort, [32, 37, 24, 35, 43]);
+        }
+        resumed.choose(0);
+        tap(&mut resumed, B::START);
+        select(&mut resumed, "PC");
+        select(&mut resumed, "Deposit member");
+        select(&mut resumed, "BIRCH");
+        let copy = resumed.export_battery().unwrap();
+        assert_eq!(original, transfer::battery(id));
+        assert!(g.import_battery(&copy));
+        assert_eq!(g.journey.party.len(), 1);
+        assert_eq!(g.journey.party[0].training, team[0].training);
+        assert_eq!(g.journey.party[0].xp, team[0].xp);
+        let stored = g.journey.boxed.iter().find(|m| m.nickname == "BIRCH").unwrap();
+        assert_eq!(stored.training, team[1].training);
+        assert_eq!(stored.xp, team[1].xp);
+        assert_eq!(g.export_battery().unwrap(), copy);
+    }
+}
+
+#[test]
+fn multi_offer_battle_checkpoint_rejects_invalid_queues_and_resumes_next_foe() {
+    use crate::battle::Member;
+    for id in 1..=3 {
+        let mut g = fixture::demo(id);
+        let mut foe = Member::new(&g.book(), 2, 5);
+        foe.hp = 1;
+        g.engage(vec![foe.clone(), foe], Some((38, 3)));
+        select(&mut g, "Fight");
+        select(&mut g, "Pulse");
+        assert_eq!(g.journey.party[0].pending_moves, [5]);
+        let good = g.save();
+        let mut h = fixture::demo(id);
+        for broken in [vec![0], vec![1], vec![5, 5], vec![6], vec![255]] {
+            g.journey.party[0].pending_moves = broken;
+            let before = h.save();
+            assert!(!h.load(&g.save()));
+            assert_eq!(h.save(), before);
+        }
+        assert!(h.load(&good));
+        assert_eq!(h.ui.page, ui::Page::Learn);
+        let next = h.journey.battle.clone().unwrap();
+        assert_eq!(next.foes.len(), 1);
+        tap(&mut h, B::DOWN);
+        tap(&mut h, B::A);
+        tap(&mut h, B::A);
+        tap(&mut h, B::A);
+        assert_eq!(h.ui.page, ui::Page::Battle);
+        assert_eq!(h.journey.battle.as_ref(), Some(&next));
+        select(&mut h, "Fight");
+        select(&mut h, "Ripple");
+        assert!(h.journey.battle.is_none());
+        assert_eq!(h.journey.party[0].pp[1], 14);
+    }
+}
+
+#[test]
+fn healthy_partner_stays_in_view_across_map_seams_doors_and_resumes() {
+    let mut g = synthetic(GameId::Yellow);
+    let mut buddy = fixture::demo(3).journey.party.remove(0);
+    buddy.species = 16;
+    g.journey.party.push(buddy);
+    assert_eq!(g.book().dex(16), 25);
+    g.progress = Progress::Partner(25);
+    g.options.encounter_rate = 0;
+    at(&mut g, 0, 4, 1);
+    travel(&mut g, B::UP);
+    travel(&mut g, B::UP);
+    assert_eq!(g.map_id(), 12);
+    let pos = |g: &Game| g.companion().map(|n| (n.x, n.y));
+    assert_eq!(pos(&g), Some((4, 10)), "one step into the visible connected area");
+    let checkpoint = g.save();
+    let mut resumed = synthetic(GameId::Yellow);
+    assert!(resumed.load(&checkpoint));
+    assert_eq!(pos(&resumed), pos(&g));
+    travel(&mut resumed, B::LEFT);
+    assert_eq!(pos(&resumed), Some((4, 9)));
+    resumed.take_warp(37, 0);
+    assert_eq!(resumed.map_id(), 37);
+    let (x, y) = pos(&resumed).expect("partner visible on arrival");
+    assert!(resumed.ow.map.inside(x, y));
+    assert!(resumed.ow.map.passable(resumed.ow.map.step_tile(x, y)));
+    assert!(!resumed.ow.npcs.iter().any(|n| (n.x, n.y) == (x, y)));
+    let checkpoint = resumed.save();
+    assert!(g.load(&checkpoint));
+    assert_eq!(pos(&g), Some((x, y)));
+    assert_eq!(checkpoint, g.save());
+    g.journey.party[0].hp = 0;
+    assert_eq!(pos(&g), None);
+}
+
+#[test]
+fn sample_lantern_and_extended_palette_change_pixels_without_altering_progress() {
+    for id in 1..=3 {
+        let mut g = fixture::demo(id);
+        travel(&mut g, B::LEFT);
+        let snapshot = g.save();
+        for voxel in [false, true] {
+            g.options.camera.voxel = voxel;
+            g.options.companion = true;
+            g.options.color_plus = false;
+            g.render();
+            let standard = g.frame.pixels.clone();
+            g.options.color_plus = true;
+            g.render();
+            let extra = g.frame.pixels.clone();
+            assert_eq!(standard != extra, id == 3);
+            g.options.companion = false;
+            g.render();
+            let changed = g
+                .frame
+                .pixels
+                .iter()
+                .zip(extra)
+                .filter(|(a, b)| **a != *b)
+                .count();
+            if id == 3 {
+                assert!(changed > 12, "missing test character: {changed} pixels");
+            } else {
+                assert_eq!(changed, 0);
+            }
+            assert_eq!(snapshot, g.save());
+        }
     }
 }

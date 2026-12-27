@@ -22,6 +22,9 @@ pub(super) struct Journey {
     pub beaten: BTreeSet<(u8, u8)>,
     pub badges: u8,
     pub bond: u8,
+    /// The tile last vacated by the player, in current map coordinates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trail: Option<(i16, i16)>,
     pub seed: u32,
     pub battle: Option<Battle>,
     pub opponent: Option<(u8, u8)>,
@@ -48,6 +51,7 @@ impl Default for Journey {
             beaten: BTreeSet::new(),
             badges: 0,
             bond: 90,
+            trail: None,
             seed: 0x8704681c,
             battle: None,
             opponent: None,
@@ -156,6 +160,7 @@ impl Journey {
                 !b.ended
                     && !b.foes.is_empty()
                     && b.foes.len() <= 6
+                    && b.participants >> self.party.len() == 0
                     && b.foes.iter().all(|m| member(m) && m.pending_moves.is_empty())
                     && b.trainer == self.opponent.is_some()
                     && self.party.iter().any(|m| m.hp > 0)
@@ -283,7 +288,6 @@ impl Game {
         self.after = After::Close;
         self.textbox = None;
         self.fade = None;
-        self.trail = None;
         self.ui.reset(&self.journey);
         self.load_sprites();
         self.render();

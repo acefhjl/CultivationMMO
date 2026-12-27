@@ -316,7 +316,7 @@ fn fill_gaps_then_queue_new_offers_in_order_even_across_evolution() {
     assert_eq!(m.moves, [100, 41, 1, 60]);
     assert_eq!(m.pp[1], 12);
     assert_eq!(m.pending_moves, [50, 44]);
-    m.reward(&Lab, &Member::new(&Lab, 2, 5), true, &mut vec![]);
+    m.reward(&Lab, &Member::new(&Lab, 2, 5), true, 1, &mut vec![]);
     assert_eq!(m.species, 2);
     assert_eq!(m.pending_moves, [50, 44, 29]);
     assert!(m.resolve_move(&Lab, 50, None));
@@ -324,4 +324,52 @@ fn fill_gaps_then_queue_new_offers_in_order_even_across_evolution() {
     assert!(m.resolve_move(&Lab, 29, Some(2)));
     assert_eq!(m.moves, [44, 41, 29, 60]);
     assert!(m.pending_moves.is_empty());
+}
+
+#[test]
+fn participants_follow_swaps_through_save_and_reset_between_opponents() {
+    let mut party = [actor(1, 100), actor(1, 100), actor(1, 100)];
+    for (m, name) in party.iter_mut().zip(["A", "B", "C"]) {
+        m.nickname = name.into();
+    }
+    let initial = party[0].xp;
+    let mut foe = actor(2, 80);
+    foe.hp = 1;
+    let mut b = Battle::new(vec![foe.clone(), foe], true, 7);
+    assert_eq!(b.turn(&Lab, &mut party, Action::Switch(2)).0, Outcome::Continue);
+    let bytes = serde_json::to_vec(&(&b, &party)).unwrap();
+    let (mut b, mut party): (Battle, [Member; 3]) = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(b.turn(&Lab, &mut party, Action::Switch(2)).0, Outcome::Continue);
+    assert_eq!(b.turn(&Lab, &mut party, HIT).0, Outcome::Continue);
+    // A and C took part. B did not. Sending A back out does not count twice.
+    assert_eq!(party.each_ref().map(|m| m.xp - initial), [225, 0, 225]);
+    assert_eq!(b.turn(&Lab, &mut party, HIT).0, Outcome::Won);
+    assert_eq!(party.each_ref().map(|m| m.xp - initial), [675, 0, 225]);
+    assert!(party[1].training.is_none());
+    assert_eq!(party[2].training.as_ref().unwrap().effort, [27, 37, 30, 5, 35]);
+    assert_eq!(party[0].training.as_ref().unwrap().effort, [82, 112, 90, 15, 105]);
+}
+
+#[test]
+fn fainted_participants_do_not_take_a_share_or_revive_on_double_knockout() {
+    let (mut b, [mut a]) = duel(42);
+    a.hp = 1;
+    a.xp = threshold(31) - 1;
+    b.foes[0].hp = 1;
+    let mut party = [a, actor(1, 100)];
+    assert_eq!(b.turn(&Lab, &mut party, HIT).0, Outcome::Won);
+    assert_eq!(party[1].hp, 0);
+    assert_eq!(party[1].level, 30);
+    assert_eq!(party[0].xp, threshold(30));
+    let mut foe = actor(2, 100);
+    foe.hp = 1;
+    let mut b = Battle::new(vec![foe], true, 14);
+    let mut party = [actor(1, 100), actor(1, 100), actor(3, 100)];
+    party[1].hp = 1;
+    assert_eq!(b.turn(&Lab, &mut party, Action::Switch(1)).0, Outcome::Continue);
+    assert_eq!(party[1].hp, 0);
+    assert_eq!(b.turn(&Lab, &mut party, HIT).0, Outcome::Won);
+    assert_eq!(party[0].xp, threshold(30) + 450);
+    assert_eq!(party[1].xp, threshold(30));
+    assert_eq!(party[2].xp, threshold(30));
 }

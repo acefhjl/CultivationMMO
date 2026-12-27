@@ -248,6 +248,12 @@ impl Roster {
             out[a + 4] = m.status;
             out[a + 8..a + 12].copy_from_slice(&m.moves);
             out[a + 14..a + 17].copy_from_slice(&m.xp.to_be_bytes()[1..]);
+            if let Some(training) = &m.training {
+                for (n, effort) in training.effort.iter().enumerate() {
+                    out[a + 17 + n * 2..a + 19 + n * 2].copy_from_slice(&effort.to_be_bytes());
+                }
+                out[a + 27..a + 29].copy_from_slice(&training.genes.to_be_bytes());
+            }
             for n in 0..4 {
                 out[a + 29 + n] = (m.boosts[n] << 6) | m.pp[n];
             }
