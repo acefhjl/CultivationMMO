@@ -1,0 +1,368 @@
+//! Map dialogue and the first trip to the lab. All story text, names and
+//! actors come from the loaded cartridge; never execute a script as text.
+use super::messages::{self, Intro};
+use super::{data, text, Dir, Game, GameId, Names, Rom, TextBox};
+use crate::gen1::{text::TextOp, world::Npc};
+use crate::rom::FarPtr;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Progress {
+    Exploring,
+    Choosing,
+    // National number, not the version-specific index of the name table.
+    Partner(u8),
+}
+
+impl Progress {
+    pub(super) fn has_partner(self) -> bool {
+        matches!(self, Self::Partner(_))
+    }
+
+    pub(super) fn save(self) -> u8 {
+        match self {
+            Self::Exploring => 0,
+            Self::Choosing => 0xff,
+            Self::Partner(dex) => dex,
+        }
+    }
+
+    pub(super) fn load(id: GameId, byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(Self::Exploring),
+            0xff => Some(Self::Choosing),
+            25 if id == GameId::Yellow => Some(Self::Partner(byte)),
+            1 | 4 | 7 if id != GameId::Yellow => Some(Self::Partner(byte)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) enum After {
+    #[default]
+    Close,
+    VisitLab,
+    Take(u8),
+    Explain,
+}
+
+#[derive(Default)]
+struct Conversation {
+    words: Vec<TextOp>,
+    after: After,
+}
+
+impl Conversation {
+    fn then(mut self, action: After) -> Self {
+        self.after = action;
+        self
+    }
+
+    fn append(&mut self, mut next: Vec<TextOp>) {
+        if !next.iter().any(|op| matches!(op, TextOp::Char(_))) {
+            return;
+        }
+        if !self.words.is_empty() {
+            if matches!(
+                self.words.last(),
+                Some(
+                    TextOp::Done
+                        | TextOp::Prompt
+                        | TextOp::PromptButton
+                        | TextOp::WaitButton
+                        | TextOp::Script(_)
+                        | TextOp::Special(_)
+                )
+            ) {
+                self.words.pop();
+            }
+            self.words.push(TextOp::Para);
+        }
+        self.words.append(&mut next);
+    }
+
+    fn choice(&mut self, title: &[u8]) {
+        let mut prompt: Vec<_> = title.iter().copied().map(TextOp::Char).collect();
+        prompt.push(TextOp::Line);
+        prompt.extend(text::encode("A: Yes     B: No").into_iter().map(TextOp::Char));
+        prompt.push(TextOp::Done);
+        self.append(prompt);
+    }
+}
+
+/// Many map entries start with a script, including simple greetings wrapped
+/// in a far call in Yellow. Use only exact script addresses for this edition.
+fn opening(id: GameId, script: FarPtr) -> Option<FarPtr> {
+    let key = Rom::file_offset(script);
+    let find = |table: &[(usize, usize)]| {
+        table
+            .binary_search_by_key(&key, |pair| pair.0)
+            .ok()
+            .map(|i| table[i].1)
+    };
+    let offset = match id {
+        GameId::Red => find(messages::SHARED).or_else(|| find(messages::RED)),
+        GameId::Blue => find(messages::SHARED).or_else(|| find(messages::BLUE)),
+        GameId::Yellow => find(messages::YELLOW),
+        _ => None,
+    }?;
+    Some(FarPtr::new(
+        (offset >> 14) as u8,
+        0x4000 | (offset as u16 & 0x3fff),
+    ))
+}
+
+impl Game {
+    fn intro(&self) -> &'static Intro {
+        if self.id == GameId::Yellow {
+            &messages::Y
+        } else {
+            &messages::RB
+        }
+    }
+
+    fn names(&self) -> Names<'_> {
+        Names {
+            player: &self.player_name,
+            rival: &self.rival_name,
+        }
+    }
+
+    fn words(&self, pages: &[FarPtr]) -> Conversation {
+        let mut conversation = Conversation::default();
+        for &page in pages {
+            conversation.append(text::decode(&self.rom, page, &self.names()));
+        }
+        conversation
+    }
+
+    fn species_name(&self, dex: u8) -> Vec<u8> {
+        let m = self.intro();
+        let Some(i) = (0..190).find(|&i| self.rom.byte(m.dex_order.offset(i)) == dex) else {
+            return Vec::new();
+        };
+        self.rom.until(m.names.offset(i * 10), 0x50, 10)
+    }
+
+    fn conversation(&self, id: u8) -> Conversation {
+        let Some(script) = data::text_pointer(&self.rom, &self.ow.map.header, id) else {
+            return Conversation::default();
+        };
+        let m = self.intro();
+        if script == m.mom {
+            return if self.progress.has_partner() {
+                self.words(&[m.rest, m.rested])
+            } else {
+                self.words(&[m.wake])
+            };
+        }
+        if script == m.tv {
+            return self.words(&[if self.ow.player.facing == Dir::Up {
+                m.movie
+            } else {
+                m.wrong_side
+            }]);
+        }
+        if script == m.rival {
+            return self.words(&[match self.progress {
+                Progress::Exploring => m.waiting,
+                Progress::Choosing => m.rival_ready,
+                Progress::Partner(_) => m.rival_after,
+            }]);
+        }
+        if script == m.professor || script == m.entrance {
+            return self.words(&[if self.progress.has_partner() {
+                m.advice
+            } else {
+                m.choose
+            }]);
+        }
+        if let Some(&(_, ask, dex)) = m.balls.iter().find(|b| b.0 == script) {
+            return match self.progress {
+                Progress::Exploring => self.words(&[m.look]),
+                Progress::Choosing if self.id == GameId::Yellow => {
+                    self.words(m.handoff).then(After::Take(dex))
+                }
+                Progress::Choosing => {
+                    let mut offer = self.words(&[ask]);
+                    offer.choice(&self.species_name(dex));
+                    offer.then(After::Take(dex))
+                }
+                Progress::Partner(_) => self.words(&[m.last_ball]),
+            };
+        }
+        if script == m.cook {
+            return self.words(&[m.meal, m.dish]);
+        }
+        if script == m.question {
+            let mut ask = self.words(&[m.ask]);
+            ask.choice(&text::encode("Learn more?"));
+            return ask.then(After::Explain);
+        }
+        let direct = self.words(&[script]);
+        if direct.words.is_empty() {
+            if let Some(page) = opening(self.id, script) {
+                return self.words(&[page]);
+            }
+        }
+        direct
+    }
+
+    pub(super) fn open_text(&mut self, id: u8) {
+        self.show(self.conversation(id));
+    }
+
+    pub fn debug_text_has_words(&self, id: u8) -> bool {
+        !self.conversation(id).words.is_empty()
+    }
+
+    fn show(&mut self, conversation: Conversation) {
+        if !conversation.words.is_empty() {
+            self.textbox = Some(TextBox::new(conversation.words));
+            self.after = conversation.after;
+        }
+    }
+
+    // Locate actors by their map text pointer, not by their current position
+    // in the (filtered) list of visible objects. Yellow has fewer lab objects.
+    fn actor(&self, entry: FarPtr) -> Option<Npc> {
+        let map = &self.ow.map;
+        map.objects
+            .objects
+            .iter()
+            .find(|obj| data::text_pointer(&self.rom, &map.header, obj.text) == Some(entry))
+            .map(Npc::from_object)
+    }
+
+    fn free_floor(&self, x: i32, y: i32) -> bool {
+        let map = &self.ow.map;
+        map.inside(x, y)
+            && map.passable(map.step_tile(x, y))
+            && !self.ow.npcs.iter().any(|n| n.x == x && n.y == y)
+    }
+
+    pub(super) fn warn_at_grass(&mut self) {
+        let m = self.intro();
+        let mut warning = self.words(&[m.stop, m.warning]);
+        if self.map_id() == self.lay.pallet_town {
+            if let Some(mut guide) = self.actor(m.guide) {
+                self.ow.npcs.retain(|n| n.index != guide.index);
+                for dir in [Dir::Down, Dir::Left, Dir::Right, Dir::Up] {
+                    let (dx, dy) = dir.delta();
+                    let (x, y) = (self.ow.player.x + dx, self.ow.player.y + dy);
+                    if self.free_floor(x, y) {
+                        guide.x = x;
+                        guide.y = y;
+                        guide.facing = dir.opposite();
+                        self.ow.player.facing = dir;
+                        self.ow.npcs.push(guide);
+                        break;
+                    }
+                }
+            }
+        } else {
+            // Builds 1–4 let you save past the gate. Don't force such a save
+            // back to town just because the next square is grass.
+            warning.choice(&text::encode("Go to the lab?"));
+        }
+        self.show(warning.then(After::VisitLab));
+    }
+
+    pub(super) fn finished_text(&mut self, cancel: bool) {
+        self.textbox = None;
+        let m = self.intro();
+        match std::mem::take(&mut self.after) {
+            After::Close => {}
+            After::VisitLab => {
+                if !cancel || self.map_id() == self.lay.pallet_town {
+                    self.visit_lab();
+                }
+            }
+            After::Take(dex) => {
+                if cancel && self.id != GameId::Yellow {
+                    return;
+                }
+                if self.progress != Progress::Choosing {
+                    return;
+                }
+                self.progress = Progress::Partner(dex);
+                self.update_lab();
+                let mut received = if self.id == GameId::Yellow {
+                    Conversation::default()
+                } else {
+                    self.words(m.handoff)
+                };
+                let name = self.species_name(dex);
+                received.append(text::decode_with_word(
+                    &self.rom,
+                    m.received,
+                    &self.names(),
+                    &name,
+                ));
+                self.show(received);
+            }
+            After::Explain => self.show(self.words(&[if cancel { m.no } else { m.yes }])),
+        }
+    }
+
+    fn visit_lab(&mut self) {
+        let Some(lab) = self.lay.map_names.iter().position(|&name| name == "OAKS_LAB") else {
+            return;
+        };
+        let Some(header) = data::map_header(&self.rom, self.lay, lab as u8) else {
+            return;
+        };
+        let Some(door) = data::map_objects(&self.rom, &header).warps.first().copied() else {
+            return;
+        };
+        if !self
+            .ow
+            .enter_map(&self.rom, self.lay, lab as u8, door.x.into(), door.y.into())
+        {
+            return;
+        }
+        self.ow.last_map = self.lay.pallet_town;
+        self.ow.player.facing = Dir::Up;
+        self.progress = Progress::Choosing;
+        self.update_lab();
+        let m = self.intro();
+        if let Some(teacher) = self.actor(m.professor) {
+            if self.free_floor(teacher.x, teacher.y + 1) {
+                self.ow.player.x = teacher.x;
+                self.ow.player.y = teacher.y + 1;
+            }
+        }
+        self.load_sprites();
+        self.show(self.words(&[m.offer]));
+    }
+
+    // Applied after a warp, after choosing and on resume. Never re-award the
+    // starter or put the chosen ball (or the rival's) back on the table.
+    pub(super) fn update_lab(&mut self) {
+        if self.map_name() != "OAKS_LAB" || self.progress == Progress::Exploring {
+            return;
+        }
+        let m = self.intro();
+        for (ptr, visible) in [(m.entrance, false), (m.professor, true)] {
+            if let Some(npc) = self.actor(ptr) {
+                self.ow.npcs.retain(|n| n.index != npc.index);
+                if visible {
+                    self.ow.npcs.push(npc);
+                }
+            }
+        }
+        for &(ptr, _, dex) in m.balls {
+            let Some(ball) = self.actor(ptr) else { continue };
+            let taken = match self.progress {
+                Progress::Partner(chosen) => {
+                    dex == chosen || matches!((chosen, dex), (1, 4) | (4, 7) | (7, 1))
+                }
+                _ => false,
+            };
+            self.ow.npcs.retain(|n| n.index != ball.index);
+            if !taken {
+                self.ow.npcs.push(ball);
+            }
+        }
+    }
+}

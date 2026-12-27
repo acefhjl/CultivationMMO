@@ -1,0 +1,416 @@
+//! A deterministic two-side battle. Save `Battle` and the party together. Slots
+//! are zero-based; ID zero is empty (not a skill or species). Kind zero is valid:
+//! repeat a kind for a single-kind species. Catalogs should return defaults for
+//! unknown IDs. No names, species or skill tables are built into this module.
+
+use serde::{Deserialize, Serialize};
+
+mod combat;
+#[cfg(test)]
+mod tests;
+
+pub trait Catalog {
+    fn species(&self, id: u8) -> Species;
+    fn skill(&self, id: u8) -> Skill;
+    /// Percent, applied once per distinct defending kind.
+    fn efficacy(&self, kind: u8, against: u8) -> u16;
+    fn name(&self, id: u8) -> String {
+        format!("Creature {id}")
+    }
+    fn skill_name(&self, id: u8) -> String {
+        format!("Skill {id}")
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Species {
+    /// HP, attack, defense, speed, special.
+    pub stats: [u8; 5],
+    pub kinds: [u8; 2],
+    pub capture: u8,
+    pub reward: u8,
+    /// (level, skill), including initial skills at level 0 or 1.
+    pub moves: Vec<(u8, u8)>,
+    /// (minimum level, new species).
+    pub evolution: Option<(u8, u8)>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Skill {
+    pub power: u8,
+    /// Kinds below 20 use attack/defense; the others use special.
+    pub kind: u8,
+    pub accuracy: u8,
+    pub pp: u8,
+    /// See battle/combat.rs for the numeric effect mapping.
+    pub effect: u8,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Member {
+    pub species: u8,
+    pub level: u8,
+    pub hp: u16,
+    pub stats: [u16; 5],
+    pub moves: [u8; 4],
+    pub pp: [u8; 4],
+    pub xp: u32,
+    /// 0 clear, 1..=7 sleep turns, 8 poison, 16 burn, 32 frozen, 64 paralysis.
+    pub status: u8,
+}
+
+const LEVEL_CAP: u8 = 100;
+fn threshold(level: u8) -> u32 {
+    u32::from(level).pow(3)
+}
+
+fn stats(base: [u8; 5], level: u8) -> [u16; 5] {
+    let level = u16::from(level);
+    let mut stats = base.map(|n| (u16::from(n) * 2 + 16) * level / 100 + 5);
+    stats[0] += level + 5;
+    stats
+}
+
+impl Member {
+    pub fn new(c: &impl Catalog, species: u8, level: u8) -> Self {
+        if species == 0 {
+            return Self::default();
+        }
+        let level = level.clamp(1, LEVEL_CAP);
+        let mut info = c.species(species);
+        if info.stats == [0; 5] {
+            return Self::default();
+        }
+        let stats = stats(info.stats, level);
+        let mut member = Self {
+            species,
+            level,
+            hp: stats[0],
+            stats,
+            xp: threshold(level),
+            ..Self::default()
+        };
+        info.moves.sort_by_key(|&(at, _)| at);
+        for (at, id) in info.moves {
+            if at <= level {
+                member.learn(c, id);
+            }
+        }
+        member
+    }
+
+    pub fn heal(&mut self, c: &impl Catalog) {
+        self.hp = self.stats[0];
+        self.status = 0;
+        self.pp = self
+            .moves
+            .map(|id| if id == 0 { 0 } else { c.skill(id).pp });
+    }
+
+    /// Structural check; fainted members and empty skill sets are legal.
+    pub fn valid(&self) -> bool {
+        self.species != 0
+            && (1..=LEVEL_CAP).contains(&self.level)
+            && self.hp <= self.stats[0]
+            && !self.stats.contains(&0)
+            && matches!(self.status, 0..=8 | 16 | 32 | 64)
+    }
+
+    fn learn(&mut self, c: &impl Catalog, id: u8) -> bool {
+        if id == 0 || self.moves.contains(&id) {
+            return false;
+        }
+        let pp = c.skill(id).pp;
+        if pp == 0 {
+            return false;
+        }
+        let slot = self.moves.iter().position(|&m| m == 0).unwrap_or_else(|| {
+            // Forget the oldest skill. Remaining PP moves with its skill.
+            self.moves.rotate_left(1);
+            self.pp.rotate_left(1);
+            3
+        });
+        self.moves[slot] = id;
+        self.pp[slot] = pp;
+        true
+    }
+
+    fn reward(&mut self, c: &impl Catalog, foe: &Self, trainer: bool, log: &mut Vec<String>) {
+        if self.level >= LEVEL_CAP {
+            return;
+        }
+        let raw = u32::from(foe.level) * u32::from(c.species(foe.species).reward);
+        let gain = (raw * if trainer { 3 } else { 2 } / 12).max(1);
+        self.xp = self
+            .xp
+            .max(threshold(self.level))
+            .saturating_add(gain)
+            .min(threshold(LEVEL_CAP));
+        log.push(format!("Gained {gain} XP."));
+        while self.level < LEVEL_CAP && self.xp >= threshold(self.level + 1) {
+            self.level += 1;
+            log.push(format!("Level {}!", self.level));
+            let mut info = c.species(self.species);
+            self.learn_at_level(c, &info, log);
+            // At most one evolution per level, even for cyclic catalog entries.
+            if let Some((at, id)) = info.evolution {
+                if at != 0 && self.level >= at && id != 0 && id != self.species {
+                    let next = c.species(id);
+                    if next.stats != [0; 5] {
+                        self.species = id;
+                        info = next;
+                        log.push(format!("Evolved into {}!", c.name(id)));
+                        self.learn_at_level(c, &info, log);
+                    }
+                }
+            }
+            let old_max = self.stats[0];
+            self.stats = stats(info.stats, self.level);
+            if self.hp > 0 {
+                let missing = old_max.saturating_sub(self.hp);
+                self.hp = self.stats[0].saturating_sub(missing).max(1);
+            }
+        }
+    }
+
+    fn learn_at_level(&mut self, c: &impl Catalog, info: &Species, log: &mut Vec<String>) {
+        for &(at, id) in &info.moves {
+            if at == self.level && self.learn(c, id) {
+                log.push(format!("Learned {}!", c.skill_name(id)));
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Action {
+    Move(usize),
+    Switch(usize),
+    /// Wild only. Bonus: 1, 2, 3 or 255 (guaranteed).
+    Capture(u8),
+    Run,
+    /// The caller has already applied the item.
+    Item,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Outcome {
+    Continue,
+    Won,
+    Lost,
+    Fled,
+    Caught(Member),
+    Invalid,
+}
+
+/// Temporary state follows the active slot only and resets on replacement.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Side {
+    /// Attack, defense, speed, special, accuracy, evasion.
+    pub stages: [i8; 6],
+    pub last_skill: u8,
+    pub disabled: u8,
+    pub disable_turns: u8,
+    pub confused: u8,
+    pub trapped: u8,
+    pub seeded: bool,
+    pub focused: bool,
+    pub flinched: bool,
+    pub recharge: bool,
+    pub mist: bool,
+    pub shield: bool,
+    pub barrier: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Battle {
+    pub foes: Vec<Member>,
+    pub trainer: bool,
+    pub seed: u32,
+    /// Player, opponent.
+    pub sides: [Side; 2],
+    pub escapes: u8,
+    pub ended: bool,
+}
+
+type ResultLog = (Outcome, Vec<String>);
+
+fn invalid(message: &str) -> ResultLog {
+    (Outcome::Invalid, vec![message.to_owned()])
+}
+
+fn sample(seed: &mut u32, limit: u32) -> u32 {
+    *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+    ((u64::from(*seed) * u64::from(limit)) >> 32) as u32
+}
+
+impl Battle {
+    pub fn new(foes: Vec<Member>, trainer: bool, seed: u32) -> Self {
+        Self {
+            foes,
+            trainer,
+            seed,
+            sides: Default::default(),
+            escapes: 0,
+            ended: false,
+        }
+    }
+
+    // The RNG state, including seed 0, resumes exactly after deserialization.
+    fn roll(&mut self, limit: u32) -> u32 {
+        sample(&mut self.seed, limit)
+    }
+
+    fn finish(&mut self, outcome: Outcome, log: Vec<String>) -> ResultLog {
+        self.ended = true;
+        (outcome, log)
+    }
+
+    /// Invalid commands don't consume a turn, PP or randomness. When all skills
+    /// are exhausted, any in-range move slot requests a recoil fallback attack.
+    pub fn turn(&mut self, c: &impl Catalog, party: &mut [Member], action: Action) -> ResultLog {
+        if self.ended
+            || self.foes.is_empty()
+            || party.is_empty()
+            || !party.iter().chain(&self.foes).all(Member::valid)
+        {
+            return invalid("No battle.");
+        }
+        let mut log = vec![];
+        if party[0].hp == 0 || self.foes[0].hp == 0 {
+            // Also tolerate starting a battle with a fainted lead.
+            return self.replace(c, party, log);
+        }
+        let mut strike = None;
+        match action {
+            Action::Move(slot) => {
+                if slot >= 4 {
+                    return invalid("No such skill.");
+                }
+                let choices = self.sides[0].choices(&party[0]);
+                if !choices.is_empty() && !choices.contains(&slot) {
+                    return invalid("Can't use that.");
+                }
+                strike = Some(slot);
+            }
+            Action::Switch(slot) => {
+                if slot == 0 || !party.get(slot).is_some_and(|m| m.hp > 0) {
+                    return invalid("Can't switch.");
+                }
+                if self.sides[0].trapped > 0 {
+                    return invalid("Trapped!");
+                }
+                party.swap(0, slot);
+                self.sides[0] = Side::default();
+                log.push(format!("Go, {}!", c.name(party[0].species)));
+            }
+            Action::Capture(bonus) => {
+                if self.trainer || !matches!(bonus, 1..=3 | 255) {
+                    return invalid("Can't capture.");
+                }
+                let foe = &self.foes[0];
+                let max = u32::from(foe.stats[0]);
+                let vitality = 3 * max - 2 * u32::from(foe.hp);
+                let status = match foe.status {
+                    0 => 2,
+                    1..=7 | 32 => 4,
+                    _ => 3,
+                };
+                let rate = u32::from(c.species(foe.species).capture);
+                let chance =
+                    u64::from(rate * vitality * status) * u64::from(bonus) / u64::from(6 * max);
+                if bonus == 255 || u64::from(self.roll(255)) < chance {
+                    let caught = self.foes.remove(0);
+                    log.push(format!("Caught {}!", c.name(caught.species)));
+                    return self.finish(Outcome::Caught(caught), log);
+                }
+                log.push("Broke free!".into());
+            }
+            Action::Run => {
+                if self.trainer {
+                    return invalid("Can't leave.");
+                }
+                if self.sides[0].trapped > 0 {
+                    return invalid("Trapped!");
+                }
+                let lead = self.sides[0].speed(&party[0]);
+                let rival = self.sides[1].speed(&self.foes[0]);
+                let chance = 30 + 60 * lead / rival + 25 * u32::from(self.escapes);
+                if lead >= rival || self.roll(100) < chance {
+                    log.push("Escaped!".into());
+                    return self.finish(Outcome::Fled, log);
+                }
+                self.escapes = self.escapes.saturating_add(1);
+                log.push("Couldn't flee.".into());
+            }
+            Action::Item => {}
+        }
+
+        let choices = self.sides[1].choices(&self.foes[0]);
+        let foe_slot = choices
+            .get(self.roll(choices.len() as u32) as usize)
+            .copied()
+            .unwrap_or(0);
+        let lead = self.sides[0].speed(&party[0]);
+        let rival = self.sides[1].speed(&self.foes[0]);
+        let first = if strike.is_some() && (lead > rival || (lead == rival && self.roll(2) == 0)) {
+            0
+        } else {
+            1
+        };
+        for side in [first, 1 - first] {
+            if party[0].hp == 0 || self.foes[0].hp == 0 {
+                break;
+            }
+            let Some(slot) = (if side == 0 { strike } else { Some(foe_slot) }) else {
+                continue;
+            };
+            if self.attack(c, &mut party[0], side, slot, &mut log) {
+                return self.finish(Outcome::Fled, log);
+            }
+        }
+        if party[0].hp > 0 && self.foes[0].hp > 0 {
+            self.residual(c, &mut party[0], &mut log);
+        }
+        for side in &mut self.sides {
+            side.flinched = false;
+        }
+        if self.foes[0].hp == 0 {
+            log.push(format!("{} fell.", c.name(self.foes[0].species)));
+            party[0].reward(c, &self.foes[0], self.trainer, &mut log);
+        }
+        self.replace(c, party, log)
+    }
+
+    fn replace(
+        &mut self,
+        c: &impl Catalog,
+        party: &mut [Member],
+        mut log: Vec<String>,
+    ) -> ResultLog {
+        if self.foes[0].hp == 0 {
+            self.foes.retain(|foe| foe.hp > 0);
+            if let Some(foe) = self.foes.first() {
+                log.push(format!("Next: {}!", c.name(foe.species)));
+            }
+            self.sides[1] = Side::default();
+            self.sides[0].trapped = 0;
+        }
+        if party[0].hp == 0 {
+            log.push(format!("{} fell.", c.name(party[0].species)));
+            let Some(slot) = party.iter().position(|m| m.hp > 0) else {
+                log.push("Defeated.".into());
+                return self.finish(Outcome::Lost, log);
+            };
+            party.swap(0, slot);
+            self.sides[0] = Side::default();
+            self.sides[1].trapped = 0;
+            log.push(format!("Go, {}!", c.name(party[0].species)));
+        }
+        if self.foes.is_empty() {
+            log.push("Victory!".into());
+            return self.finish(Outcome::Won, log);
+        }
+        (Outcome::Continue, log)
+    }
+}

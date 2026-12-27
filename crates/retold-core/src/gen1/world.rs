@@ -1,7 +1,7 @@
 //! The overworld: the map you're on, its neighbours, you, and the people around you.
 //! Movement, collisions, ledges, doors and map edges follow the original's rules.
 
-use super::data::{self, Connection, Dir, MapHeader, MapObjects, ObjectKind, Tileset, STAY, WALK};
+use super::data::{self, Connection, Dir, MapHeader, MapObjects, ObjectEvent, ObjectKind, Tileset, STAY, WALK};
 use super::layout::Layout;
 use crate::gfx::{decode_2bpp, Tile};
 use crate::rom::Rom;
@@ -217,6 +217,33 @@ pub struct Npc {
 }
 
 impl Npc {
+    pub(super) fn from_object(o: &ObjectEvent) -> Npc {
+        let facing = match (o.movement, o.range) {
+            (STAY, 0xd0) => Dir::Down,
+            (STAY, 0xd1) => Dir::Up,
+            (STAY, 0xd2) => Dir::Left,
+            (STAY, 0xd3) => Dir::Right,
+            _ => Dir::Down,
+        };
+        Npc {
+            index: o.index,
+            sprite: o.sprite,
+            x: o.x as i32,
+            y: o.y as i32,
+            facing,
+            movement: o.movement,
+            range: o.range,
+            text: o.text,
+            kind: o.kind,
+            step: None,
+            walked: 0,
+            delay: 0,
+            disp_x: 8,
+            disp_y: 8,
+            half: false,
+        }
+    }
+
     pub fn pixel_offset(&self) -> (i32, i32) {
         match self.step {
             Some(s) => {
@@ -255,6 +282,8 @@ pub enum Event {
     Talk { text: u8, npc: Option<usize> },
     /// Through a door, stairs or mat to another map.
     Warp { map: u8, warp: u8 },
+    /// A step into unprotected grass, before starting movement or changing maps.
+    NeedPartner,
     Bump,
 }
 
@@ -268,6 +297,7 @@ pub struct Motion {
     pub run_enabled: bool,
     /// People wander like in the original.
     pub npcs_wander: bool,
+    pub has_partner: bool,
 }
 
 pub struct Overworld {
@@ -285,6 +315,7 @@ pub struct Overworld {
     step_out: bool,
     /// Frames left in which buttons are ignored (half a second after a warp, as in the original).
     ignore_input: u8,
+    talk_on_arrival: Option<Dir>,
 }
 
 pub struct Input {
@@ -309,6 +340,7 @@ impl Overworld {
             pairs_land: data::tile_pair_collisions(rom, lay.tile_pair_collisions_land),
             step_out: false,
             ignore_input: 0,
+            talk_on_arrival: None,
         };
         ow.spawn_npcs(rom, lay);
         Some(ow)
@@ -331,32 +363,7 @@ impl Overworld {
             .objects
             .iter()
             .filter(|o| !hidden.contains(&o.index))
-            .map(|o| {
-                let facing = match (o.movement, o.range) {
-                    (STAY, 0xd0) => Dir::Down,
-                    (STAY, 0xd1) => Dir::Up,
-                    (STAY, 0xd2) => Dir::Left,
-                    (STAY, 0xd3) => Dir::Right,
-                    _ => Dir::Down,
-                };
-                Npc {
-                    index: o.index,
-                    sprite: o.sprite,
-                    x: o.x as i32,
-                    y: o.y as i32,
-                    facing,
-                    movement: o.movement,
-                    range: o.range,
-                    text: o.text,
-                    kind: o.kind,
-                    step: None,
-                    walked: 0,
-                    delay: 0,
-                    disp_x: 8,
-                    disp_y: 8,
-                    half: false,
-                }
-            })
+            .map(Npc::from_object)
             .collect();
     }
 
@@ -367,6 +374,9 @@ impl Overworld {
         self.player.x = x;
         self.player.y = y;
         self.player.step = None;
+        self.talk_on_arrival = None;
+        self.ignore_input = 0;
+        self.step_out = false;
         self.spawn_npcs(rom, lay);
         true
     }
@@ -449,6 +459,11 @@ impl Overworld {
             self.update_npcs();
         }
 
+        // Keep both the tap and the direction at the time of the tap. The
+        // player can release or change direction before the step finishes.
+        if input.a_pressed && self.ignore_input == 0 {
+            self.talk_on_arrival = Some(input.held_dir.unwrap_or(self.player.facing));
+        }
         if let Some(mut s) = self.player.step {
             let speed = if s.jump {
                 1
@@ -471,6 +486,7 @@ impl Overworld {
             self.player.y += dy * n;
             self.player.step = None;
             if let Some(ev) = self.after_step(rom, lay, input) {
+                self.talk_on_arrival = None;
                 return ev;
             }
         }
@@ -488,7 +504,8 @@ impl Overworld {
         if self.ignore_input > 0 {
             return Event::None;
         }
-        if input.a_pressed {
+        if let Some(dir) = self.talk_on_arrival.take() {
+            self.player.facing = dir;
             if let Some(ev) = self.interact() {
                 return ev;
             }
@@ -496,7 +513,7 @@ impl Overworld {
 
         if let Some(dir) = input.held_dir {
             self.player.facing = dir;
-            return self.try_move(rom, lay, dir);
+            return self.try_move(rom, lay, dir, motion.has_partner);
         }
         Event::None
     }
@@ -540,22 +557,37 @@ impl Overworld {
         None
     }
 
-    fn try_move(&mut self, rom: &Rom, lay: &Layout, dir: Dir) -> Event {
+    fn try_move(&mut self, rom: &Rom, lay: &Layout, dir: Dir, has_partner: bool) -> Event {
         let (x, y) = (self.player.x, self.player.y);
         let (dx, dy) = dir.delta();
         let here = self.map.step_tile(x, y);
         let front = self.map.step_tile(x + dx, y + dy);
-        // A ledge you can hop down.
-        if self.ledges.iter().any(|&(f, stand, ledge)| f == dir && stand == here && ledge == front) {
-            self.player.step = Some(Step { dir, done: 0, total: 32, jump: true });
-            return Event::None;
-        }
+        // Check the destination, not just the current position: a held run
+        // can start another step in the very frame the previous one finishes.
         let ts = self.map.header.tileset;
+        let jump = self.ledges.iter().any(|&(f, stand, ledge)| f == dir && stand == here && ledge == front);
         let pair_blocked = self
             .pairs_land
             .iter()
             .any(|&(t, a, b)| t == ts && ((a == here && b == front) || (b == here && a == front)));
         let blocked = !self.map.passable(front) || pair_blocked || self.npc_at(x + dx, y + dy).is_some();
+        if !has_partner && ts == lay.overworld && (jump || !blocked) {
+            let (nx, ny) = (x + dx, y + dy);
+            let grass = self.map.tileset.grass;
+            let grass_ahead = grass != 0xff
+                && (front == grass || (jump && self.map.step_tile(nx + dx, ny + dy) == grass));
+            // Both lanes at the north end of Pallet are protected, including
+            // the edge case of an older save already on the boundary.
+            let north_exit = self.map.header.id == lay.pallet_town && dir == Dir::Up && ny <= 1;
+            if grass_ahead || north_exit {
+                return Event::NeedPartner;
+            }
+        }
+        // A ledge you can hop down.
+        if jump {
+            self.player.step = Some(Step { dir, done: 0, total: 32, jump: true });
+            return Event::None;
+        }
         if !blocked {
             self.player.step = Some(Step { dir, done: 0, total: 16, jump: false });
             return Event::None;
@@ -580,10 +612,19 @@ impl Overworld {
             targets.push((fx + dx, fy + dy));
         }
         for (tx, ty) in targets {
-            if let Some(i) = self.npcs.iter().position(|n| n.x == tx && n.y == ty && n.step.is_none()) {
-                // Everyone turns to face you when you talk to them, as in the original.
-                self.npcs[i].facing = self.player.facing.opposite();
-                let n = &self.npcs[i];
+            if let Some(i) = self.npc_at(tx, ty) {
+                // Collision reserves both ends of a wander step. Don't make
+                // the player wait for a moving speaker to become idle.
+                let n = &mut self.npcs[i];
+                if let Some(step) = n.step.take() {
+                    if (n.x, n.y) != (tx, ty) {
+                        let (dx, dy) = step.dir.delta();
+                        n.x += dx;
+                        n.y += dy;
+                    }
+                    n.delay = 32;
+                }
+                n.facing = self.player.facing.opposite();
                 return Some(Event::Talk { text: n.text, npc: Some(i) });
             }
         }

@@ -65,13 +65,18 @@ fn push_str(out: &mut Vec<TextOp>, s: &str) {
 
 /// Decodes a text script starting at `p` into steps for the text box.
 pub fn decode(rom: &Rom, p: FarPtr, names: &Names) -> Vec<TextOp> {
+    decode_with_word(rom, p, names, &[])
+}
+
+/// A script can prepare a name for the following text_ram command.
+pub(super) fn decode_with_word(rom: &Rom, p: FarPtr, names: &Names, word: &[u8]) -> Vec<TextOp> {
     let mut out = Vec::new();
-    commands(rom, p, names, &mut out, 0);
+    commands(rom, p, names, word, &mut out, 0);
     out
 }
 
 /// Returns false once the text has ended (so callers stop).
-fn commands(rom: &Rom, start: FarPtr, names: &Names, out: &mut Vec<TextOp>, depth: u8) -> bool {
+fn commands(rom: &Rom, start: FarPtr, names: &Names, word: &[u8], out: &mut Vec<TextOp>, depth: u8) -> bool {
     if depth > 4 {
         return false;
     }
@@ -85,8 +90,7 @@ fn commands(rom: &Rom, start: FarPtr, names: &Names, out: &mut Vec<TextOp>, dept
                 }
             }
             0x01 => {
-                // A word from the game's memory (an item or Pokémon name). Filled in once the
-                // game systems that set those exist; skipped for now.
+                out.extend(word.iter().copied().map(TextOp::Char));
                 p = p.offset(3);
             }
             0x02 | 0x09 => {
@@ -130,7 +134,7 @@ fn commands(rom: &Rom, start: FarPtr, names: &Names, out: &mut Vec<TextOp>, dept
             0x0b | 0x0e..=0x16 => p = p.offset(1), // sound effects: sound comes later
             0x17 => {
                 let target = FarPtr::new(rom.byte(p.offset(3)), rom.word(p.offset(1)));
-                if !commands(rom, target, names, out, depth + 1) {
+                if !commands(rom, target, names, word, out, depth + 1) {
                     return false;
                 }
                 p = p.offset(4);

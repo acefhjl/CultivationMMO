@@ -88,6 +88,11 @@ def block(version, sym, consts, names):
             sys.exit(f"{version}: label {label} not found")
         bank, addr = sym[label]
         lines.append(f"    {snake(label)}: FarPtr {{ bank: 0x{bank:02x}, addr: 0x{addr:04x} }},")
+    # All tileset collision lists share a bank, independent of the graphics bank.
+    banks = {bank for label, (bank, _) in sym.items() if label.endswith("_Coll")}
+    if len(banks) != 1:
+        sys.exit(f"{version}: expected one tileset collision bank, got {banks}")
+    lines.append(f"    tileset_collision_bank: 0x{banks.pop():02x},")
     for c in CONSTS:
         lines.append(f"    {c.lower()}: {consts[c] & 0xff},")
     lines.append(f"    map_names: &{version}_MAP_NAMES,")
@@ -120,6 +125,7 @@ def main():
         versions.append(block(version, sym, consts, ordered))
 
     fields = [f"    pub {snake(l)}: FarPtr," for l in LABELS]
+    fields.append("    pub tileset_collision_bank: u8,")
     fields += [f"    pub {c.lower()}: u8," for c in CONSTS]
     fields.append("    pub map_names: &'static [&'static str],")
     out = [

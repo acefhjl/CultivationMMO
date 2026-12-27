@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// The player's own cartridge files, kept privately inside the app, one per game, plus the
@@ -29,25 +30,15 @@ final class Cartridges: ObservableObject {
         installed = Set(Game.allCases.filter { FileManager.default.fileExists(atPath: cartURL($0).path) })
     }
 
-    enum AddResult {
-        case added(Game)
-        case notACartridge
-        case failed
-    }
-
-    /// Reads a file the player picked and keeps the cartridge in it.
-    func add(from url: URL) -> AddResult {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else { return .failed }
-        guard let (game, cart) = findCartridge(in: data) else { return .notACartridge }
-        do {
-            try cart.write(to: cartURL(game), options: .atomic)
-        } catch {
-            return .failed
-        }
+    /// Only an unrecognised cartridge returns nil. File errors go back to the library.
+    @MainActor
+    func add(_ data: Data) async throws -> Game? {
+        // Unpacking and checking a cartridge can be slow, especially for ZIPs.
+        let decode = Task.detached(priority: .userInitiated) { findCartridge(in: data) }
+        guard let (game, cart) = await decode.value else { return nil }
+        try cart.write(to: cartURL(game), options: .atomic)
         refresh()
-        return .added(game)
+        return game
     }
 
     func cartridge(_ g: Game) -> Data? { try? Data(contentsOf: cartURL(g)) }

@@ -233,7 +233,9 @@ pub fn tileset(rom: &Rom, lay: &Layout, id: u8) -> Tileset {
         id,
         blocks: rom.ptr(p.offset(1), bank),
         gfx: rom.ptr(p.offset(3), bank),
-        coll: rom.ptr(p.offset(5), bank),
+        // The header bank covers blocks and graphics only. Collision lists
+        // live in fixed ROM in Red/Blue and in bank 1 in Yellow.
+        coll: rom.ptr(p.offset(5), lay.tileset_collision_bank),
         counters: [rom.byte(p.offset(7)), rom.byte(p.offset(8)), rom.byte(p.offset(9))],
         grass: rom.byte(p.offset(10)),
         anim: rom.byte(p.offset(11)),

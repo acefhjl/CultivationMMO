@@ -1,10 +1,9 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The home screen: every game, whether its cartridge is added, and a way to add one.
 struct LibraryView: View {
     @ObservedObject private var carts = Cartridges.shared
-    @State private var importing = false
+    @State private var pickerRequest = 0
     @State private var message: String?
     @State private var playing: Game?
     @State private var showSettings = false
@@ -17,18 +16,20 @@ struct LibraryView: View {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 14) {
                     ForEach(Game.allCases) { game in
-                        GameCard(game: game, added: carts.installed.contains(game))
-                            .onTapGesture { open(game) }
-                            .contextMenu {
-                                if carts.installed.contains(game) {
-                                    Button("Start over from the beginning", systemImage: "arrow.counterclockwise") {
-                                        carts.forgetResume(game)
-                                    }
-                                    Button("Remove cartridge", systemImage: "trash", role: .destructive) {
-                                        removing = game
-                                    }
+                        Button { open(game) } label: {
+                            GameCard(game: game, added: carts.installed.contains(game))
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            if carts.installed.contains(game) {
+                                Button("Start over from the beginning", systemImage: "arrow.counterclockwise") {
+                                    carts.forgetResume(game)
+                                }
+                                Button("Remove cartridge", systemImage: "trash", role: .destructive) {
+                                    removing = game
                                 }
                             }
+                        }
                     }
                 }
                 .padding(16)
@@ -46,25 +47,12 @@ struct LibraryView: View {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { importing = true } label: { Image(systemName: "plus") }
+                    Button { pickerRequest += 1 } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("Add cartridge")
                 }
             }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
-            guard case .success(let url) = result else { return }
-            switch carts.add(from: url) {
-            case .added(let game):
-                if game.playable {
-                    playing = game
-                } else {
-                    message = "Got your \(game.name) cartridge. \(game.name) isn't playable yet, it'll open here once it is."
-                }
-            case .notACartridge:
-                message = "That file isn't a cartridge Retold knows. It needs the US version of one of these games (a .zip is fine)."
-            case .failed:
-                message = "Couldn't read that file. Try again?"
-            }
-        }
+        .background(CartridgePicker(request: pickerRequest, store: carts, onFinish: finishImport))
         .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) {}
         }
@@ -84,9 +72,20 @@ struct LibraryView: View {
         .sheet(isPresented: $showSettings) { SettingsView() }
     }
 
+    private func finishImport(_ result: Result<Game?, Error>) {
+        switch result {
+        case .success(let game?):
+            open(game)
+        case .success(nil):
+            message = "No supported cartridge found. Choose an original US English .gb, .gbc or .gba file, or a .zip containing one."
+        case .failure(let error):
+            message = "Couldn't import the file. \(error.localizedDescription)"
+        }
+    }
+
     private func open(_ game: Game) {
         if !carts.installed.contains(game) {
-            importing = true
+            pickerRequest += 1
         } else if game.playable {
             playing = game
         } else {

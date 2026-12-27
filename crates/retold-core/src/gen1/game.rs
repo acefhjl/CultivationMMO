@@ -1,6 +1,12 @@
 //! One running Red, Blue or Yellow: the overworld, the text box, fades between maps,
 //! options and resuming where you left off.
 
+mod dialogue;
+mod messages;
+#[cfg(test)]
+mod tests;
+
+use dialogue::{After, Progress};
 use std::collections::HashMap;
 
 use super::data::{self, Dir, SpriteFrame};
@@ -27,6 +33,8 @@ pub struct Game {
     lay: &'static Layout,
     pub ow: Overworld,
     textbox: Option<TextBox>,
+    after: After,
+    progress: Progress,
     sprites: HashMap<u8, Vec<SpriteFrame>>,
     font: Vec<Tile>,
     box_tiles: Vec<Tile>,
@@ -64,6 +72,8 @@ impl Game {
             lay,
             ow,
             textbox: None,
+            after: After::Close,
+            progress: Progress::Exploring,
             sprites: HashMap::new(),
             frame: Frame::new(160, 144),
             view: (20, 18),
@@ -127,8 +137,7 @@ impl Game {
             f.frame += 1;
             let (frame, (map, warp)) = (f.frame, f.warp);
             if frame == FADE_FRAMES {
-                self.ow.take_warp(&self.rom, self.lay, map, warp);
-                self.load_sprites();
+                self.take_warp(map, warp);
             }
             if frame >= FADE_FRAMES * 2 {
                 self.fade = None;
@@ -148,6 +157,7 @@ impl Game {
             run_speed: self.options.run_speed,
             run_enabled: self.options.run_with_b,
             npcs_wander: true,
+            has_partner: self.progress.has_partner(),
         };
         let ev = self.ow.frame(&self.rom, self.lay, &input, &motion, talking);
 
@@ -158,18 +168,18 @@ impl Game {
                 speed: self.options.text_speed,
             });
             if tb.closed {
-                self.textbox = None;
+                self.finished_text(pressed.contains(Buttons::B));
             }
         }
 
         match ev {
             Event::Talk { text, .. } => self.open_text(text),
+            Event::NeedPartner => self.warn_at_grass(),
             Event::Warp { map, warp } => {
                 if self.options.fades {
                     self.fade = Some(Fade { frame: 0, warp: (map, warp) });
                 } else {
-                    self.ow.take_warp(&self.rom, self.lay, map, warp);
-                    self.load_sprites();
+                    self.take_warp(map, warp);
                 }
             }
             _ => {}
@@ -185,13 +195,10 @@ impl Game {
         self.render();
     }
 
-    fn open_text(&mut self, text_id: u8) {
-        let Some(p) = data::text_pointer(&self.rom, &self.ow.map.header, text_id) else { return };
-        let names = Names { player: &self.player_name, rival: &self.rival_name };
-        let ops = text::decode(&self.rom, p, &names);
-        let tb = TextBox::new(ops);
-        if tb.has_words() {
-            self.textbox = Some(tb);
+    fn take_warp(&mut self, map: u8, warp: u8) {
+        if self.ow.take_warp(&self.rom, self.lay, map, warp) {
+            self.update_lab();
+            self.load_sprites();
         }
     }
 
@@ -217,20 +224,30 @@ impl Game {
     pub fn save(&self) -> Vec<u8> {
         let p = &self.ow.player;
         let mut out = b"RTLD".to_vec();
-        out.push(1);
+        out.push(2);
         out.push(self.id as u8);
         out.push(self.map_id());
         out.extend_from_slice(&(p.x as i16).to_le_bytes());
         out.extend_from_slice(&(p.y as i16).to_le_bytes());
         out.push(p.facing as u8);
         out.push(self.ow.last_map);
+        out.push(self.progress.save());
         out
     }
 
     pub fn load(&mut self, data: &[u8]) -> bool {
-        if data.len() < 12 || &data[0..4] != b"RTLD" || data[4] != 1 || data[5] != self.id as u8 {
+        if data.len() < 12 || &data[0..4] != b"RTLD" || data[5] != self.id as u8 {
             return false;
         }
+        // Older builds only stored the position. Keep it, even on Route 1.
+        let progress = match data[4] {
+            1 => Progress::Exploring,
+            2 if data.len() >= 14 => {
+                let Some(state) = Progress::load(self.id, data[13]) else { return false };
+                state
+            }
+            _ => return false,
+        };
         let map = data[6];
         let x = i16::from_le_bytes([data[7], data[8]]) as i32;
         let y = i16::from_le_bytes([data[9], data[10]]) as i32;
@@ -241,18 +258,15 @@ impl Game {
             return false;
         }
         self.ow = ow;
+        self.progress = progress;
+        self.update_lab();
+        self.prev = Buttons::empty();
+        self.after = After::Close;
         self.textbox = None;
         self.fade = None;
         self.load_sprites();
         self.render();
         true
-    }
-
-    /// Whether a map text shows any words yet (for Kiro's desk tool).
-    pub fn debug_text_has_words(&self, text_id: u8) -> bool {
-        let Some(p) = data::text_pointer(&self.rom, &self.ow.map.header, text_id) else { return false };
-        let names = Names { player: &self.player_name, rival: &self.rival_name };
-        TextBox::new(text::decode(&self.rom, p, &names)).has_words()
     }
 
     /// The first bytes of a map text, for working out why it shows nothing (desk tool).
@@ -271,6 +285,7 @@ impl Game {
         if !self.ow.enter_map(&self.rom, self.lay, map, x, y) {
             return false;
         }
+        self.update_lab();
         self.load_sprites();
         self.render();
         true

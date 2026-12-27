@@ -2,6 +2,7 @@
 //! cartridge file: we read the game's tables and draw and run everything ourselves.
 
 pub mod archive;
+pub mod battle;
 pub mod gen1;
 pub mod gfx;
 pub mod input;
