@@ -130,11 +130,13 @@ struct PlayPanel: Decodable {
     struct Row: Decodable {
         let title, detail, icon: String
         let health: Double?
+        let conditions: [String]
     }
     let mode, title, subtitle, body, player, rival: String
+    let turn: UInt32?
     let cash, cursor: Int
     let resume: Bool
-    let rows: [Row]
+    let rows, care: [Row]
     let log: [String]
     let foe, lead: Row?
 }

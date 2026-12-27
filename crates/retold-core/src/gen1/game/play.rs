@@ -237,6 +237,7 @@ impl Game {
             return;
         };
         let (out, mut log) = b.turn(&c, &mut j.party, action);
+        let coins = b.coins;
         if let Some(m) = b.foes.first() {
             j.seen.insert(c.dex(m.species));
         }
@@ -251,6 +252,11 @@ impl Game {
             j.battle = None;
             match out {
                 Outcome::Won => {
+                    if coins > 0 {
+                        let found = coins.min(999999 - j.cash);
+                        j.cash += found;
+                        log.push(format!("Picked up {found} in coins."));
+                    }
                     j.bond = j.bond.saturating_add(3);
                     self.ui.sound = 4;
                     if let Some(key) = opponent {
@@ -294,6 +300,10 @@ impl Game {
         let Some(&(id, _)) = j.bag.get(slot) else {
             return;
         };
+        if j.battle.as_ref().is_some_and(|b| b.sides[0].committed()) {
+            self.ui.notice("Finish this move first.");
+            return;
+        }
         if (1..=4).contains(&id) {
             if !j.battle.as_ref().is_some_and(|b| !b.trainer) {
                 self.ui.notice("Only for wild encounters.");
@@ -341,6 +351,11 @@ impl Game {
         if old == (m.hp, m.status) {
             self.ui.notice("No effect. Item kept.");
             return;
+        }
+        if target == 0 && m.status != 8 {
+            if let Some(b) = &mut j.battle {
+                b.sides[0].toxic = 0;
+            }
         }
         journey::take(&mut j.bag, slot);
         if j.battle.is_some() {

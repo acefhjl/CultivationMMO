@@ -27,7 +27,7 @@ struct PlayView: View {
                 .padding(32)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let panel {
-                PanelView(panel: panel, game: game, select: surface.select, edit: surface.edit, leave: { dismiss() })
+                PanelView(panel: panel, game: game, select: surface.select, edit: surface.edit, openSaves: surface.openStart, leave: { dismiss() })
                     .id(panel.mode)
             } else {
                 Button {

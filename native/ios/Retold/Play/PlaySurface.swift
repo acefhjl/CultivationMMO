@@ -14,6 +14,9 @@ final class PlaySurface: UIView {
     var onPanel: ((PlayPanel?) -> Void)?
     private var revision: UInt32?
     private var history: [Data] = []
+    // One stable snapshot per action, independent of the 30-frame field
+    // history. Opening submenus or reading the log must not advance it.
+    private var turns: [(number: UInt32, state: Data)] = []
     private var historyTick = 0
     private var fieldVisible = false
     private let sound = PlayAudio()
@@ -37,6 +40,7 @@ final class PlaySurface: UIView {
     func edit(_ player: String, _ rival: String, _ cash: UInt32) -> Bool {
         guard let session, session.edit(player, rival: rival, cash: cash) else { return false }
         history.removeAll()
+        turns.removeAll()
         saveNow()
         updatePanel()
         draw()
@@ -55,6 +59,7 @@ final class PlaySurface: UIView {
             return false
         }
         history.removeAll()
+        turns.removeAll()
         updatePanel()
         draw()
         return true
@@ -71,6 +76,7 @@ final class PlaySurface: UIView {
             case 2, 5:
                 if let slot = Cartridges.shared.read(game, slot: request == 2 ? .manual : .quick), session.load(slot) {
                     history.removeAll()
+                    turns.removeAll()
                     ok = true
                 }
             case 3:
@@ -78,8 +84,14 @@ final class PlaySurface: UIView {
                     let index = max(0, history.count - 10)
                     if session.load(history[index]) {
                         history.removeSubrange(index...)
+                        turns.removeAll()
                         ok = true
                     }
+                }
+            case 6:
+                if turns.count >= 2, session.load(turns[turns.count - 2].state) {
+                    turns.removeLast()
+                    ok = true
                 }
             default: break
             }
@@ -91,9 +103,23 @@ final class PlaySurface: UIView {
             // Save the victory and the eventual answer separately. Quitting
             // during an offer must not replay the fight or silently say yes.
             let learning = snapshot.mode == "Learn" || snapshot.mode.hasPrefix("ConfirmMove(")
-            if choosingMove != learning || (learning && !snapshot.log.isEmpty) { saveNow() }
+            let changedChoice = choosingMove != learning || (learning && !snapshot.log.isEmpty)
+            if let turn = snapshot.turn {
+                if turns.last?.number != turn || changedChoice {
+                    if turns.last?.number == turn { turns.removeLast() }
+                    let state = session.save()
+                    if !state.isEmpty {
+                        turns.append((turn, state))
+                        if turns.count > 13 { turns.removeFirst() }
+                        Cartridges.shared.saveResume(game, state)
+                    }
+                }
+            } else {
+                if inBattle || changedChoice { saveNow() }
+                turns.removeAll()
+            }
             choosingMove = learning
-            inBattle = snapshot.foe != nil
+            inBattle = snapshot.turn != nil
             let overlay = snapshot.mode != "Field" || !snapshot.log.isEmpty
             fieldVisible = !overlay
             if overlay { controls.releaseAll(); pendingTouches = [] }
@@ -269,7 +295,7 @@ final class PlaySurface: UIView {
         while carry >= frame && steps < 4 {
             session.step(buttons: buttons.union(pendingTouches).rawValue)
             pendingTouches = []
-            if session.active && fieldVisible {
+            if session.active && fieldVisible && revision == session.revision {
                 historyTick += 1
                 if historyTick >= 30 {
                     historyTick = 0

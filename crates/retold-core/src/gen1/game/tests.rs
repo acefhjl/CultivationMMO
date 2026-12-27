@@ -888,7 +888,7 @@ fn multi_offer_battle_checkpoint_rejects_invalid_queues_and_resumes_next_foe() {
         assert_eq!(g.journey.party[0].pending_moves, [5]);
         let good = g.save();
         let mut h = fixture::demo(id);
-        for broken in [vec![0], vec![1], vec![5, 5], vec![6], vec![255]] {
+        for broken in [vec![0], vec![1], vec![5, 5], vec![14], vec![255]] {
             g.journey.party[0].pending_moves = broken;
             let before = h.save();
             assert!(!h.load(&g.save()));
@@ -978,5 +978,304 @@ fn sample_lantern_and_extended_palette_change_pixels_without_altering_progress()
             }
             assert_eq!(snapshot, g.save());
         }
+    }
+}
+
+fn practice_match(id: u8, moves: [u8; 4]) -> Game {
+    let mut g = fixture::demo(id);
+    g.show_title(true);
+    select(&mut g, "Continue");
+    let mut target = crate::battle::Member::new(&g.book(), 2, 7);
+    target.moves = [12, 0, 0, 0];
+    target.heal(&g.book());
+    let mut lead = g.journey.party.remove(0);
+    lead.moves = moves;
+    lead.stats[3] = 100;
+    lead.heal(&g.book());
+    g.journey.party.push(lead);
+    g.engage(vec![target], None);
+    g
+}
+
+#[test]
+fn cartridge_effect_fields_apply_sleep_instead_of_an_instant_knockout() {
+    for id in 1..=3 {
+        let mut g = practice_match(id, [6, 7, 8, 9]);
+        select(&mut g, "Fight");
+        select(&mut g, "Hush");
+        let b = g
+            .journey
+            .battle
+            .as_ref()
+            .expect("a sleep move must not end the encounter");
+        assert_eq!(b.foes[0].hp, b.foes[0].stats[0]);
+        assert!((1..=7).contains(&b.foes[0].status));
+        assert_eq!(b.foes[0].pp[0], 10);
+    }
+}
+
+#[test]
+fn charging_move_can_be_quick_saved_and_released_once() {
+    for id in 1..=3 {
+        let mut g = practice_match(id, [1, 2, 3, 4]);
+        let hp = g.journey.battle.as_ref().unwrap().foes[0].hp;
+        select(&mut g, "Fight");
+        select(&mut g, "Glide");
+        assert_eq!(
+            g.journey.battle.as_ref().unwrap().foes[0].hp,
+            hp,
+            "no damage on preparation"
+        );
+        assert_eq!(g.journey.party[0].pp[2], 9);
+        g.choose(0);
+        tap(&mut g, B::SELECT);
+        assert_eq!(g.request(), 4);
+        let saved = g.save();
+        g.io_result(4, true);
+        g.choose(0);
+        let mut resumed = fixture::demo(id);
+        assert!(resumed.load(&saved));
+        for game in [&mut g, &mut resumed] {
+            assert_eq!(snapshot(game)["rows"][0]["title"], "Release Glide");
+            select(game, "Release Glide");
+            assert_eq!(game.journey.party[0].pp[2], 9);
+            assert!(game.journey.battle.as_ref().unwrap().foes[0].hp < hp);
+            game.choose(0);
+            assert_eq!(snapshot(game)["rows"][0]["title"], "Fight");
+        }
+        assert_eq!(g.save(), resumed.save());
+    }
+}
+
+#[test]
+fn two_turn_encounter_checkpoint_replay_capture_and_visit_a_care_desk() {
+    for id in 1..=3 {
+        let mut g = fixture::demo(id);
+        g.show_title(true);
+        select(&mut g, "Continue");
+        g.options.encounter_rate = 200;
+        for dir in [B::DOWN, B::RIGHT, B::RIGHT, B::RIGHT] {
+            travel(&mut g, dir);
+        }
+        assert_eq!(snapshot(&g)["turn"], 0);
+        select(&mut g, "Fight");
+        select(&mut g, "Glide");
+        g.choose(0);
+        assert_eq!(snapshot(&g)["turn"], 1);
+        assert!(snapshot(&g)["lead"]["conditions"][0]
+            .as_str()
+            .unwrap()
+            .contains("Glide"));
+        tap(&mut g, B::START);
+        assert_eq!(snapshot(&g)["title"], "Battle saves");
+        select(&mut g, "Quick save");
+        assert_eq!(g.request(), 4);
+        let save = g.save();
+        g.io_result(4, true);
+        g.choose(0);
+        let mut result = None;
+        for _ in 0..2 {
+            select(&mut g, "Release Glide");
+            assert_eq!(snapshot(&g)["turn"], 2);
+            let outcome = (g.save(), g.ui.log.clone());
+            if let Some(prev) = &result {
+                assert_eq!(prev, &outcome);
+            } else {
+                result = Some(outcome);
+            }
+            g.choose(0);
+            tap(&mut g, B::START);
+            select(&mut g, "Rewind turn");
+            select(&mut g, "Cancel");
+            assert_eq!(g.ui.page, ui::Page::BattleSaves);
+            select(&mut g, "Rewind turn");
+            select(&mut g, "Confirm");
+            assert_eq!(g.request(), 6);
+            assert!(g.load(&save));
+        }
+        select(&mut g, "Release Glide");
+        g.choose(0);
+        select(&mut g, "Fight");
+        select(&mut g, "Boost");
+        g.choose(0);
+        assert!(snapshot(&g)["lead"]["conditions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s == "Attack +1"));
+        select(&mut g, "Bag");
+        select(&mut g, "Supply");
+        g.choose(0);
+        assert_eq!(g.journey.party.len(), 2);
+        assert!(g.journey.party[1].hp < g.journey.party[1].stats[0]);
+        assert_eq!(g.journey.party[0].pp, [30, 11, 9, 20]);
+        travel(&mut g, B::DOWN);
+        for _ in 0..60 {
+            g.step(B::empty());
+        }
+        assert!(g.map_name().ends_with("_POKECENTER"));
+        tap(&mut g, B::A);
+        assert_eq!(snapshot(&g)["title"], "Care center");
+        assert_eq!(snapshot(&g)["care"][1]["title"], "MOSS");
+        assert!(snapshot(&g)["care"][1]["health"].as_f64().unwrap() < 1.0);
+        select(&mut g, "Restore party");
+        assert!(g.ui.log[0].contains("fully restored"));
+        let save = g.save();
+        assert!(g.load(&save));
+        assert_eq!(g.journey.party[0].pp, [30, 12, 10, 20]);
+        assert!(g
+            .journey
+            .party
+            .iter()
+            .all(|m| m.hp == m.stats[0] && m.status == 0));
+    }
+}
+
+#[test]
+fn disabled_and_empty_move_slots_do_not_consume_a_turn() {
+    let mut g = practice_match(1, [0, 1, 3, 4]);
+    g.journey.party[0].pp[2] = 0;
+    let side = &mut g.journey.battle.as_mut().unwrap().sides[0];
+    side.disabled = 1;
+    side.disable_turns = 2;
+    let before = g.save();
+    select(&mut g, "Fight");
+    for (name, reason) in [("Pulse", "Disabled"), ("Glide", "Exhausted")] {
+        assert!(snapshot(&g)["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["title"] == name && r["detail"].as_str().unwrap().contains(reason)));
+        select(&mut g, name);
+        assert!(!g.ui.log.is_empty());
+        g.back();
+        assert_eq!(g.ui.page, ui::Page::Skills);
+        assert_eq!(g.save(), before);
+    }
+    select(&mut g, "Brace");
+    assert_eq!(g.journey.party[0].pp[3], 19);
+    g.choose(0);
+    g.journey.party[0].pp = [0; 4];
+    select(&mut g, "Fight");
+    assert_eq!(snapshot(&g)["rows"].as_array().unwrap().len(), 1);
+    select(&mut g, "Last resort");
+    assert_eq!(g.journey.party[0].pp, [0; 4]);
+    assert!(g.ui.log.iter().any(|line| line.contains("Recoil")));
+}
+
+#[test]
+fn battle_options_never_leak_to_field_menus_or_consume_items() {
+    let mut g = practice_match(1, [3, 4, 10, 12]);
+    select(&mut g, "Fight");
+    select(&mut g, "Glide");
+    g.choose(0);
+    let saved = g.save();
+    g.use_item(1, 0);
+    assert_eq!(g.save(), saved);
+    g.choose(0);
+    for (menu, kind) in [("Load quick save", 5), ("Rewind turn", 6)] {
+        tap(&mut g, B::START);
+        select(&mut g, menu);
+        g.back();
+        assert_eq!(g.ui.page, ui::Page::BattleSaves);
+        select(&mut g, menu);
+        select(&mut g, "Confirm");
+        assert_eq!(g.request(), kind);
+        g.io_result(kind, false);
+        assert!(!g.ui.log.is_empty());
+        g.choose(0);
+        g.back();
+        g.back();
+        assert_eq!(g.ui.page, ui::Page::Battle);
+        assert_eq!(g.save(), saved);
+    }
+    select(&mut g, "Release Glide");
+    assert_eq!(g.journey.party[0].pp[0], 9);
+}
+
+#[test]
+fn reject_corrupt_volatile_state_without_replacing_active_game_and_load_older_battle() {
+    use crate::battle::{FollowUp, Loan};
+    let mut g = practice_match(1, [3, 4, 10, 12]);
+    let before = g.save();
+    let mut bad = practice_match(1, [3, 4, 10, 12]);
+    for field in 0..8 {
+        let s = &mut bad.journey.battle.as_mut().unwrap().sides[0];
+        *s = Default::default();
+        match field {
+            0 => s.follow_up = Some(FollowUp::Release { id: 3, hidden: false }),
+            1 => {
+                s.follow_up = Some(FollowUp::Store {
+                    id: 1,
+                    left: 0,
+                    taken: 12,
+                })
+            }
+            2 => s.follow_up = Some(FollowUp::Frenzy { id: 255, left: 2 }),
+            3 => s.borrowed[0] = Some(Loan { id: 255, pp: 1 }),
+            4 => s.stages[1] = 127,
+            5 => s.toxic = 15,
+            6 => s.decoy = u16::MAX,
+            _ => {
+                s.recharge = true;
+                s.follow_up = Some(FollowUp::Release { id: 3, hidden: true });
+            }
+        }
+        assert!(!g.load(&bad.save()));
+        assert_eq!(g.save(), before);
+    }
+    let mut legacy: serde_json::Value = serde_json::from_slice(&before[14..before.len() - 4]).unwrap();
+    let battle = legacy["battle"].as_object_mut().unwrap();
+    battle.remove("turns");
+    battle.remove("coins");
+    for side in battle["sides"].as_array_mut().unwrap() {
+        for key in ["borrowed", "kinds", "follow_up", "copied_stats", "toxic", "decoy"] {
+            side.as_object_mut().unwrap().remove(key);
+        }
+    }
+    let mut bytes = before[..14].to_vec();
+    serde_json::to_writer(&mut bytes, &legacy).unwrap();
+    bytes.extend(adler2::adler32_slice(&bytes).to_le_bytes());
+    assert!(g.load(&bytes));
+    assert_eq!(g.save(), before);
+}
+
+#[test]
+fn runtime_effect_ids_do_not_share_the_wrong_status_or_stat_action() {
+    for id in 1..=3 {
+        for (move_id, name, expected) in [
+            (6, "Hush", "Asleep"),
+            (8, "Static", "Paralyzed"),
+            (9, "Jam", "disabled"),
+            (10, "Surge", "Attack +2"),
+            (7, "Shell", "Decoy"),
+            (13, "Bolt", "Recharging"),
+        ] {
+            let mut g = practice_match(id, [move_id, 0, 0, 0]);
+            select(&mut g, "Fight");
+            select(&mut g, name);
+            let loaded = g.save();
+            assert!(g.load(&loaded));
+            let panel = snapshot(&g);
+            let info = if matches!(move_id, 6 | 8 | 9) {
+                &panel["foe"]
+            } else {
+                &panel["lead"]
+            };
+            assert!(
+                info["conditions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v.as_str().unwrap().contains(expected)),
+                "{name}: {panel}"
+            );
+        }
+        let mut g = practice_match(id, [11, 0, 0, 0]);
+        g.journey.party[0].hp = 2;
+        select(&mut g, "Fight");
+        select(&mut g, "Mend");
+        assert_eq!(g.journey.party[0].hp, 14);
+        assert_eq!(g.journey.party[0].status, 0);
     }
 }

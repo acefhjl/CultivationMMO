@@ -1,7 +1,7 @@
 use super::*;
 
 // Each test supplies invented values; skill IDs equal the requested effect
-// except 100 (normal attack), 101 (miss), and 102 (special attack).
+// except 100 (normal attack), 101 (miss), 102 (special), and 103 (counterable).
 struct Lab;
 impl Catalog for Lab {
     fn species(&self, id: u8) -> Species {
@@ -26,13 +26,17 @@ impl Catalog for Lab {
     fn skill(&self, id: u8) -> Skill {
         Skill {
             power: match id {
-                3 | 7 | 29 | 38 | 42 | 100..=102 => 35,
+                3 | 7 | 16 | 17 | 27 | 29 | 36 | 37 | 38 | 42 | 51 | 71 | 75 | 76 | 88 | 89 | 100..=103 => 35,
                 _ => 0,
             },
-            kind: if id == 102 { 21 } else { 3 },
+            kind: match id {
+                102 => 21,
+                103 => 0,
+                _ => 3,
+            },
             accuracy: if id == 101 { 0 } else { 255 },
             pp: 12,
-            effect: if (100..=102).contains(&id) { 0 } else { id },
+            effect: if (100..=103).contains(&id) { 0 } else { id },
         }
     }
     fn efficacy(&self, _: u8, against: u8) -> u16 {
@@ -372,4 +376,282 @@ fn fainted_participants_do_not_take_a_share_or_revive_on_double_knockout() {
     assert_eq!(party[0].xp, threshold(30) + 450);
     assert_eq!(party[1].xp, threshold(30));
     assert_eq!(party[2].xp, threshold(30));
+}
+
+#[test]
+fn advance_only_while_committed_no_input_can_spend_another_move_or_change_rng() {
+    for id in [26, 27, 36, 37, 51, 75, 76] {
+        let (mut b, [lead]) = duel(id);
+        let mut party = [lead, actor(2, 100)];
+        party[0].pp[0] = 1;
+        let before = (b.clone(), party.clone());
+        assert_eq!(b.turn(&Lab, &mut party, Action::Advance).0, Outcome::Invalid);
+        assert_eq!((&b, &party), (&before.0, &before.1));
+        assert_eq!(b.turn(&Lab, &mut party, HIT).0, Outcome::Continue);
+        assert!(b.sides[0].committed());
+        assert!(b.valid_state(&Lab, &party[0]));
+        let saved = (b.clone(), party.clone());
+        for action in [
+            HIT,
+            Action::Capture(255),
+            Action::Switch(1),
+            Action::Run,
+            Action::Item,
+        ] {
+            assert_eq!(b.turn(&Lab, &mut party, action).0, Outcome::Invalid);
+            assert_eq!((&b, &party), (&saved.0, &saved.1));
+        }
+        let encoded = serde_json::to_vec(&saved).unwrap();
+        let (mut other, mut team): (Battle, [Member; 2]) = serde_json::from_slice(&encoded).unwrap();
+        while b.sides[0].committed() && !b.ended {
+            assert!(b.turns < 12, "loop on {id}");
+            let step = b.turn(&Lab, &mut party, Action::Advance);
+            assert_eq!(step, other.turn(&Lab, &mut team, Action::Advance));
+            assert_eq!((&b, &party), (&other, &team));
+            assert_eq!(party[0].pp[0], 0);
+            if !b.ended {
+                assert!(b.valid_state(&Lab, &party[0]));
+            }
+        }
+        if id == 27 {
+            assert!(b.sides[0].confused > 0);
+        }
+        if id == 36 {
+            assert_eq!(b.sides[1].trapped, 0);
+        }
+    }
+}
+
+#[test]
+fn either_side_can_dodge_then_return_and_interruption_ends_invulnerability() {
+    let (mut b, mut p) = duel(100);
+    let mut fast = actor(1, 51);
+    fast.stats[3] = 999;
+    fast.pp[0] = 1;
+    b.foes[0] = fast.clone();
+    b.turn(&Lab, &mut p, HIT);
+    assert_eq!(b.foes[0].hp, fast.hp);
+    assert_eq!(p[0].hp, p[0].stats[0]);
+    assert_eq!(b.foes[0].pp[0], 0);
+    let mut interrupted = b.clone();
+    interrupted.foes[0].status = 2;
+    let mut copy = p.clone();
+    interrupted.turn(&Lab, &mut copy, HIT);
+    assert!(interrupted.foes[0].hp < fast.hp);
+    assert_eq!(copy[0].hp, copy[0].stats[0]);
+    assert!(!interrupted.sides[1].committed());
+    b.turn(&Lab, &mut p, HIT);
+    assert!(b.foes[0].hp < fast.hp);
+    assert!(p[0].hp < p[0].stats[0]);
+    assert!(!b.sides[1].committed());
+    let (mut b, mut p) = duel(51);
+    b.foes[0] = actor(2, 17);
+    b.turn(&Lab, &mut p, HIT);
+    assert!(p[0].hp < p[0].stats[0]);
+}
+
+#[test]
+fn traps_respect_order_and_end_on_the_final_strike_or_replacement() {
+    let (mut b, mut p) = duel(100);
+    let mut foe = actor(2, 36);
+    p[0].stats[2] = 180; // survive even the longest hold
+    foe.stats[3] = 999;
+    b.foes[0] = foe;
+    b.turn(&Lab, &mut p, HIT);
+    assert_eq!(p[0].pp[0], 12);
+    assert!(b.sides[0].trapped > 0);
+    while !b.ended && b.sides[0].committed() {
+        assert!(b.turns < 6);
+        b.turn(&Lab, &mut p, Action::Advance);
+        assert_eq!(p[0].pp[0], 12);
+    }
+    assert!(!b.ended);
+    assert!(!b.sides[1].committed());
+    assert_eq!(b.foes[0].pp[0], 11);
+    let (mut b, mut p) = duel(36);
+    b.foes.push(actor(3, 80));
+    b.turn(&Lab, &mut p, HIT);
+    b.foes[0].hp = 1;
+    assert_eq!(b.turn(&Lab, &mut p, Action::Advance).0, Outcome::Continue);
+    assert!(!b.sides[0].committed());
+    assert_eq!(b.sides[1], Side::default());
+}
+
+#[test]
+fn stored_damage_counters_only_real_hits_and_rest_clears_toxic_growth() {
+    let (mut b, mut p) = duel(26);
+    b.foes[0] = actor(2, 100);
+    let before = p[0].hp;
+    let foe_hp = b.foes[0].hp;
+    b.turn(&Lab, &mut p, HIT);
+    while matches!(b.sides[0].follow_up, Some(FollowUp::Store { left: 2.., .. })) {
+        b.turn(&Lab, &mut p, Action::Advance);
+    }
+    let received = before - p[0].hp;
+    assert!(received > 0);
+    b.turn(&Lab, &mut p, Action::Advance);
+    assert_eq!(
+        b.foes.first().map_or(0, |m| m.hp),
+        foe_hp.saturating_sub(received * 2)
+    );
+    let (mut b, mut p) = duel(82);
+    b.turn(&Lab, &mut p, HIT);
+    let hp = b.foes[0].hp;
+    let tick = b.foes[0].stats[0] - hp;
+    assert_eq!(b.foes[0].status, 8);
+    b.turn(&Lab, &mut p, Action::Item);
+    assert_eq!(hp - b.foes[0].hp, tick * 2);
+    b.foes[0].moves[0] = 31;
+    b.turn(&Lab, &mut p, Action::Item);
+    assert_eq!(b.sides[1].toxic, 0);
+    assert_eq!(b.foes[0].hp, b.foes[0].stats[0]);
+    assert_eq!(b.foes[0].status, 2);
+}
+
+#[test]
+fn temporary_moves_stats_and_types_never_follow_a_switch_or_capture() {
+    for id in [24, 69, 77] {
+        let (mut b, [lead]) = duel(id);
+        let mut party = [lead.clone(), actor(3, 100)];
+        b.foes[0] = actor(5, 100);
+        b.turn(&Lab, &mut party, HIT);
+        let s = &b.sides[0];
+        if id != 77 {
+            assert_eq!(s.kinds, Some([6, 6]));
+        }
+        if id == 69 {
+            assert_eq!(s.copied_stats.unwrap()[2], b.foes[0].stats[3]);
+        }
+        if id != 24 {
+            let pp = if id == 69 { 5 } else { 11 };
+            assert_eq!(s.loadout(&party[0])[0], (100, pp));
+            b.turn(&Lab, &mut party, HIT);
+            assert_eq!(b.sides[0].loadout(&party[0])[0], (100, pp - 1));
+        }
+        assert_eq!(party[0].stats, lead.stats);
+        assert_eq!(party[0].moves, lead.moves);
+        assert_eq!(party[0].pp[0], 11);
+        b.turn(&Lab, &mut party, Action::Switch(1));
+        assert_eq!(b.sides[0], Side::default());
+        assert_eq!(party[1].moves, lead.moves);
+    }
+    let (mut b, mut p) = duel(100);
+    b.foes[0] = actor(2, 69);
+    b.turn(&Lab, &mut p, Action::Item);
+    assert!(b.sides[1].copied_stats.is_some());
+    let Outcome::Caught(m) = b.turn(&Lab, &mut p, Action::Capture(255)).0 else {
+        panic!()
+    };
+    assert_eq!(m.moves, [69, 0, 0, 0]);
+    assert_eq!(m.pp[0], 11);
+}
+
+#[test]
+fn decoy_blocks_status_and_excess_damage_without_charging_twice() {
+    let (mut b, mut p) = duel(68);
+    b.foes[0] = actor(2, 60);
+    let max = p[0].hp;
+    b.turn(&Lab, &mut p, HIT);
+    assert_eq!(p[0].hp, max - max / 4);
+    assert_eq!(p[0].status, 0);
+    assert_eq!(b.sides[0].decoy, max / 4 + 1);
+    b.foes[0].moves[0] = 86;
+    b.turn(&Lab, &mut p, HIT);
+    assert_eq!(p[0].hp, max - max / 4);
+    assert_eq!(b.sides[0].decoy, 0);
+    b.turn(&Lab, &mut p, Action::Item);
+    assert_eq!(p[0].hp, max - max / 4 - 40);
+    p[0].hp = 1;
+    b.foes[0].moves[0] = 80;
+    b.turn(&Lab, &mut p, HIT);
+    assert_eq!(p[0].hp, 1);
+    assert_eq!(b.sides[0].decoy, 0);
+}
+
+#[test]
+fn priority_counter_and_fixed_damage_are_independent_of_speed_and_stages() {
+    let (mut b, mut p) = duel(89);
+    p[0].stats[3] = 1;
+    p[0].hp = 1;
+    b.foes[0] = actor(2, 100);
+    b.foes[0].hp = 1;
+    assert_eq!(b.turn(&Lab, &mut p, HIT).0, Outcome::Won);
+    let (mut b, mut p) = duel(90);
+    b.foes[0] = actor(2, 103);
+    let before = p[0].hp;
+    let foe = b.foes[0].hp;
+    b.turn(&Lab, &mut p, HIT);
+    assert_eq!(foe - b.foes[0].hp, 2 * (before - p[0].hp));
+    b.foes[0].moves[0] = 102;
+    let before = b.foes[0].hp;
+    b.turn(&Lab, &mut p, HIT);
+    assert_eq!(b.foes[0].hp, before);
+    for (id, n) in [(85, 20), (86, 40), (35, 30)] {
+        let (mut b, mut p) = duel(id);
+        b.sides[0].stages[0] = -6;
+        b.sides[1].shield = true;
+        let before = b.foes[0].hp;
+        b.turn(&Lab, &mut p, HIT);
+        assert_eq!(before - b.foes[0].hp, n);
+    }
+}
+
+#[test]
+fn echoed_and_random_commands_keep_the_resolved_move_for_next_turn() {
+    struct Tiny;
+    impl Catalog for Tiny {
+        fn species(&self, id: u8) -> Species {
+            Lab.species(id)
+        }
+        fn skill(&self, id: u8) -> Skill {
+            if matches!(id, 9 | 37 | 78) {
+                Lab.skill(id)
+            } else {
+                Skill::default()
+            }
+        }
+        fn efficacy(&self, _: u8, _: u8) -> u16 {
+            100
+        }
+    }
+    for id in [9, 78] {
+        let (mut b, mut party) = duel(id);
+        b.foes[0].moves = [0; 4];
+        b.foes[0].pp = [0; 4];
+        b.sides[1].last_skill = 37;
+        assert_eq!(b.turn(&Tiny, &mut party, HIT).0, Outcome::Continue);
+        assert_eq!(
+            b.sides[0].follow_up,
+            Some(FollowUp::Release {
+                id: 37,
+                hidden: false
+            })
+        );
+        assert!(b.valid_state(&Tiny, &party[0]));
+        let hp = b.foes[0].hp;
+        b.turn(&Tiny, &mut party, Action::Advance);
+        assert!(b.foes[0].hp < hp);
+        assert_eq!(party[0].pp[0], 11);
+        assert!(b.sides[0].follow_up.is_none());
+    }
+    let (mut b, mut p) = duel(9);
+    b.sides[1].last_skill = 9;
+    assert!(b.turn(&Tiny, &mut p, HIT).1.iter().any(|s| s.contains("No move")));
+}
+
+#[test]
+fn disable_on_the_only_move_cannot_turn_the_selected_attack_into_recoil() {
+    let (mut b, mut p) = duel(100);
+    b.foes[0] = actor(2, 81);
+    b.foes[0].stats[3] = 500;
+    let hp = p[0].hp;
+    let foe_hp = b.foes[0].hp;
+    let (_, log) = b.turn(&Lab, &mut p, HIT);
+    assert_eq!(b.foes[0].hp, foe_hp, "{log:?}");
+    assert_eq!(p[0].hp, hp);
+    assert_eq!(p[0].pp[0], 12);
+    assert!(b.sides[0].choices(&p[0]).is_empty());
+    b.turn(&Lab, &mut p, HIT);
+    assert!(p[0].hp < hp);
+    assert!(b.foes[0].hp < foe_hp);
 }

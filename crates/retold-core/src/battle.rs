@@ -6,6 +6,9 @@
 use serde::{Deserialize, Serialize};
 
 mod combat;
+pub mod effect;
+mod state;
+pub use state::{FollowUp, Loan};
 #[cfg(test)]
 mod tests;
 
@@ -14,6 +17,15 @@ pub trait Catalog {
     fn skill(&self, id: u8) -> Skill;
     /// Percent, applied once per distinct defending kind.
     fn efficacy(&self, kind: u8, against: u8) -> u16;
+    fn immune_to_status(&self, _types: [u8; 2], _status: u8) -> bool {
+        false
+    }
+    fn resists_seed(&self, _types: [u8; 2]) -> bool {
+        false
+    }
+    fn counterable(&self, kind: u8) -> bool {
+        kind <= 1
+    }
     fn min_experience(&self, _id: u8, level: u8) -> u32 {
         threshold(level)
     }
@@ -45,7 +57,7 @@ pub struct Skill {
     pub kind: u8,
     pub accuracy: u8,
     pub pp: u8,
-    /// See battle/combat.rs for the numeric effect mapping.
+    /// See battle::effect. Catalogs translate their native effect bytes.
     pub effect: u8,
 }
 
@@ -283,6 +295,8 @@ pub enum Action {
     /// Wild only. Bonus: 1, 2, 3 or 255 (guaranteed).
     Capture(u8),
     Run,
+    /// A committed second or subsequent turn. Does not spend PP again.
+    Advance,
     /// The caller has already applied the item.
     Item,
 }
@@ -299,6 +313,7 @@ pub enum Outcome {
 
 /// Temporary state follows the active slot only and resets on replacement.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Side {
     /// Attack, defense, speed, special, accuracy, evasion.
     pub stages: [i8; 6],
@@ -314,6 +329,13 @@ pub struct Side {
     pub mist: bool,
     pub shield: bool,
     pub barrier: bool,
+    /// All of these disappear on switch; none change the permanent roster.
+    pub follow_up: Option<FollowUp>,
+    pub decoy: u16,
+    pub toxic: u8,
+    pub kinds: Option<[u8; 2]>,
+    pub copied_stats: Option<[u16; 4]>,
+    pub borrowed: [Option<Loan>; 4],
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -329,6 +351,10 @@ pub struct Battle {
     /// lead always participates, including in saves made before this field.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub participants: u8,
+    #[serde(default)]
+    pub turns: u32,
+    #[serde(default)]
+    pub coins: u32,
 }
 
 fn is_zero(value: &u8) -> bool {
@@ -356,6 +382,8 @@ impl Battle {
             escapes: 0,
             ended: false,
             participants: 0,
+            turns: 0,
+            coins: 0,
         }
     }
 
@@ -366,6 +394,9 @@ impl Battle {
 
     fn finish(&mut self, outcome: Outcome, log: Vec<String>) -> ResultLog {
         self.ended = true;
+        for side in &mut self.sides {
+            side.clear_link();
+        }
         (outcome, log)
     }
 
@@ -389,8 +420,12 @@ impl Battle {
             // Also tolerate starting a battle with a fainted lead.
             return self.replace(c, party, log);
         }
+        if self.sides[0].committed() != matches!(action, Action::Advance) {
+            return invalid("Choose the current turn's action.");
+        }
         let mut strike = None;
         match action {
+            Action::Advance => strike = Some(0),
             Action::Move(slot) => {
                 if slot >= 4 {
                     return invalid("No such skill.");
@@ -405,14 +440,12 @@ impl Battle {
                 if slot == 0 || !party.get(slot).is_some_and(|m| m.hp > 0) {
                     return invalid("Can't switch.");
                 }
-                if self.sides[0].trapped > 0 {
-                    return invalid("Trapped!");
-                }
                 // The outgoing lead is now in this slot. The incoming one is
                 // counted automatically; switching back never counts twice.
                 party.swap(0, slot);
                 self.participants |= 1 << slot;
                 self.sides[0] = Side::default();
+                self.sides[1].clear_link();
                 log.push(format!("Go, {}!", party[0].display_name(c)));
             }
             Action::Capture(bonus) => {
@@ -440,9 +473,6 @@ impl Battle {
                 if self.trainer {
                     return invalid("Can't leave.");
                 }
-                if self.sides[0].trapped > 0 {
-                    return invalid("Trapped!");
-                }
                 let lead = self.sides[0].speed(&party[0]);
                 let rival = self.sides[1].speed(&self.foes[0]);
                 let chance = 30 + 60 * lead / rival + 25 * u32::from(self.escapes);
@@ -456,34 +486,55 @@ impl Battle {
             Action::Item => {}
         }
 
-        let choices = self.sides[1].choices(&self.foes[0]);
-        let foe_slot = choices
-            .get(self.roll(choices.len() as u32) as usize)
-            .copied()
-            .unwrap_or(0);
-        let lead = self.sides[0].speed(&party[0]);
-        let rival = self.sides[1].speed(&self.foes[0]);
-        let first = if strike.is_some() && (lead > rival || (lead == rival && self.roll(2) == 0)) {
+        self.turns = self.turns.saturating_add(1);
+        let foe_slot = if self.sides[1].committed() {
             0
+        } else {
+            let choices = self.sides[1].choices(&self.foes[0]);
+            choices
+                .get(self.roll(choices.len() as u32) as usize)
+                .copied()
+                .unwrap_or(0)
+        };
+        // Priority takes precedence over speed; items and switches already
+        // happened and cannot trigger an extra move. Damage isn't carried
+        // into the next turn for a counterattack.
+        let first = if let Some(slot) = strike {
+            let key = |s: &Side, m: &Member, slot| (s.priority(c, m, slot), s.speed(m));
+            let lead = key(&self.sides[0], &party[0], slot);
+            let rival = key(&self.sides[1], &self.foes[0], foe_slot);
+            usize::from(lead < rival || (lead == rival && self.roll(2) != 0))
         } else {
             1
         };
+        // Lock both selections before the faster action can disable a move.
+        // None means an intentional fallback, never a newly disabled slot.
+        let commands = [
+            strike.filter(|_| !self.sides[0].choices(&party[0]).is_empty()),
+            Some(foe_slot).filter(|_| !self.sides[1].choices(&self.foes[0]).is_empty()),
+        ];
+        let mut counter = 0;
         for side in [first, 1 - first] {
             if party[0].hp == 0 || self.foes[0].hp == 0 {
                 break;
             }
-            let Some(slot) = (if side == 0 { strike } else { Some(foe_slot) }) else {
+            if side == 0 && strike.is_none() {
                 continue;
-            };
-            if self.attack(c, &mut party[0], side, slot, &mut log) {
+            }
+            if self.attack(c, &mut party[0], side, commands[side], &mut counter, &mut log) {
                 return self.finish(Outcome::Fled, log);
             }
         }
         if party[0].hp > 0 && self.foes[0].hp > 0 {
             self.residual(c, &mut party[0], &mut log);
         }
-        for side in &mut self.sides {
-            side.flinched = false;
+        for i in 0..2 {
+            // A trap includes the final strike. Only release the target after
+            // both sides have acted, independent of speed order.
+            if !matches!(self.sides[1 - i].follow_up, Some(FollowUp::Bind { .. })) {
+                self.sides[i].trapped = self.sides[i].trapped.saturating_sub(1);
+            }
+            self.sides[i].flinched = false;
         }
         if self.foes[0].hp == 0 {
             log.push(format!("{} fell.", self.foes[0].display_name(c)));
@@ -512,7 +563,7 @@ impl Battle {
                 log.push(format!("Next: {}!", foe.display_name(c)));
             }
             self.sides[1] = Side::default();
-            self.sides[0].trapped = 0;
+            self.sides[0].clear_link();
         }
         if party[0].hp == 0 {
             log.push(format!("{} fell.", party[0].display_name(c)));
@@ -525,7 +576,7 @@ impl Battle {
                 self.participants |= 1 << slot;
             }
             self.sides[0] = Side::default();
-            self.sides[1].trapped = 0;
+            self.sides[1].clear_link();
             log.push(format!("Go, {}!", party[0].display_name(c)));
         }
         if self.foes.is_empty() {

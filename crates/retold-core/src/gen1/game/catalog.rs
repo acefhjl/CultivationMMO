@@ -1,7 +1,7 @@
 //! Read-only adapters: only table locations and record formats live in the
 //! executable. Names, teams, stats, shops and encounter rates come from the
 //! current file. All lists are bounded and missing records are skipped.
-use crate::battle::{Catalog, Member, Skill, Species};
+use crate::battle::{effect as fx, Catalog, Member, Skill, Species};
 use crate::rom::{FarPtr as P, GameId, Rom};
 
 #[derive(Clone, Copy)]
@@ -337,13 +337,24 @@ impl Catalog for Book<'_> {
         let constant = i64::from(self.rom.byte(p.offset(3)));
         (num * l.pow(3) / den + quadratic * l * l + linear * l - constant).clamp(0, 0xffffff) as u32
     }
+    fn immune_to_status(&self, types: [u8; 2], status: u8) -> bool {
+        match status {
+            8 => types.contains(&3),
+            16 => types.contains(&20),
+            32 => types.contains(&25),
+            _ => false,
+        }
+    }
+    fn resists_seed(&self, types: [u8; 2]) -> bool {
+        types.contains(&22)
+    }
     fn skill(&self, id: u8) -> Skill {
         if !(1..=165).contains(&id) {
             return Skill::default();
         }
         let b = self.rom.bytes(P::new(14, 0x4000 + 6 * u16::from(id - 1)), 6);
         Skill {
-            effect: b[1],
+            effect: move_effect(id, b[1]),
             power: b[2],
             kind: b[3],
             accuracy: b[4],
@@ -379,5 +390,67 @@ impl Catalog for Book<'_> {
         } else {
             label
         }
+    }
+}
+
+// Record field 1 is not an engine tag. The format includes gaps and several
+// shared slots whose behavior also depends on the record number. Do not look
+// up effects by localized names or animation numbers.
+fn move_effect(id: u8, byte: u8) -> u8 {
+    match byte {
+        0x00 => match id {
+            0x02 | 0x4b | 0x98 | 0xa3 => fx::HIGH_CRIT,
+            0x44 => fx::COUNTER,
+            0x62 => fx::PRIORITY,
+            _ => fx::NORMAL,
+        },
+        0x02..=0x1d => byte,
+        0x1f => fx::FLINCH,
+        0x20 => fx::SLEEP,
+        0x21 => fx::STRONG_VENOM_HIT,
+        0x22 => fx::HOT_HIT,
+        0x23 => fx::COLD_HIT,
+        0x24 => fx::STATIC_HIT,
+        0x25 => fx::STRONG_FLINCH,
+        0x26 => fx::KNOCKOUT,
+        0x27 if id == 0x5b => fx::VANISH,
+        0x27 => fx::CHARGE,
+        0x28 => fx::HALF,
+        0x29 => match id {
+            0x31 => fx::FIXED_20,
+            0x52 => fx::FIXED_40,
+            0x95 => fx::VARIABLE,
+            _ => fx::LEVEL,
+        },
+        0x2a => fx::BIND,
+        0x2b => fx::VANISH,
+        0x2c => fx::DOUBLE,
+        0x2d => fx::CRASH,
+        0x2e => fx::MIST,
+        0x2f => fx::FOCUS,
+        0x30 => fx::RECOIL,
+        0x31 => fx::CONFUSE,
+        0x32..=0x37 => fx::UP_TWO + byte - 0x32,
+        0x38 if id == 0x9c => fx::REST,
+        0x38 => fx::HEAL,
+        0x39 => fx::TRANSFORM,
+        0x3a..=0x3f => fx::DOWN_TWO + byte - 0x3a,
+        0x40 => fx::BARRIER,
+        0x41 => fx::SHIELD,
+        0x42 if id == 0x5c => fx::TOXIC,
+        0x42 => fx::POISON,
+        0x43 => fx::PARALYZE,
+        0x44..=0x47 => fx::DROP_HIT + byte - 0x44,
+        0x4c => fx::CONFUSE_HIT,
+        0x4d => fx::STING_TWICE,
+        0x4f => fx::DECOY,
+        0x50 => fx::RECHARGE,
+        0x51 => fx::RAGE,
+        0x52 => fx::BORROW,
+        0x53 => fx::RANDOM,
+        0x54 => fx::SEED,
+        0x55 => fx::IDLE,
+        0x56 => fx::DISABLE,
+        _ => fx::NORMAL,
     }
 }

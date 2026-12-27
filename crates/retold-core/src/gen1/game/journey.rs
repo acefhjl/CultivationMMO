@@ -162,8 +162,12 @@ impl Journey {
                     && b.foes.len() <= 6
                     && b.participants >> self.party.len() == 0
                     && b.foes.iter().all(|m| member(m) && m.pending_moves.is_empty())
+                    && self
+                        .party
+                        .first()
+                        .is_some_and(|m| m.hp > 0 && b.valid_state(c, m))
                     && b.trainer == self.opponent.is_some()
-                    && self.party.iter().any(|m| m.hp > 0)
+                    && b.foes[0].hp > 0
             })
     }
 }

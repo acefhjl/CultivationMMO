@@ -1,7 +1,7 @@
 //! One menu state machine for the phone, keyboard, controller and CLI. The
 //! phone only displays the current snapshot and forwards a selected row.
 use super::{catalog::readable, journey, text, Buttons as B, Game};
-use crate::battle::{Action, Catalog, Member as Creature};
+use crate::battle::{effect as fx, Action, Catalog, Member as Creature, Side};
 use crate::gen1::text::TextOp;
 use serde::Serialize;
 
@@ -30,6 +30,7 @@ pub(super) enum Page {
     Sell,
     Heal,
     Battle,
+    BattleSaves,
     Skills,
     Learn,
     ConfirmMove(Option<usize>),
@@ -89,6 +90,7 @@ struct Row {
     detail: String,
     icon: String,
     health: Option<f32>,
+    conditions: Vec<String>,
 }
 #[derive(Serialize, Default)]
 struct Panel {
@@ -97,10 +99,12 @@ struct Panel {
     subtitle: String,
     body: String,
     rows: Vec<Row>,
+    care: Vec<Row>,
     cursor: usize,
     log: Vec<String>,
     foe: Option<Row>,
     lead: Option<Row>,
+    turn: Option<u32>,
     player: String,
     rival: String,
     cash: u32,
@@ -113,16 +117,17 @@ impl Panel {
             detail: detail.into(),
             icon: icon.into(),
             health: None,
+            conditions: vec![],
         });
     }
     fn member(c: &impl Catalog, m: &Creature) -> Row {
         let status = match m.status {
+            _ if m.hp == 0 => "Fainted",
             1..=7 => "Sleep",
             8 => "Poison",
             16 => "Burn",
             32 => "Frozen",
             64 => "Paralysis",
-            _ if m.hp == 0 => "Fainted",
             _ => "",
         };
         Row {
@@ -130,7 +135,26 @@ impl Panel {
             detail: format!("Lv. {}    {} / {} HP  {}", m.level, m.hp, m.stats[0], status),
             health: Some(f32::from(m.hp) / f32::from(m.stats[0].max(1))),
             icon: "bolt.heart.fill".into(),
+            conditions: vec![],
         }
+    }
+    fn battler(c: &impl Catalog, m: &Creature, side: &Side) -> Row {
+        let mut row = Self::member(c, m);
+        row.detail = format!("Lv. {}    {} / {} HP", m.level, m.hp, m.stats[0]);
+        let status = match m.status {
+            1..=7 => Some("Asleep"),
+            8 if side.toxic > 0 => Some("Badly poisoned"),
+            8 => Some("Poisoned"),
+            16 => Some("Burned"),
+            32 => Some("Frozen"),
+            64 => Some("Paralyzed"),
+            _ => None,
+        };
+        if let Some(status) = status {
+            row.conditions.push(status.into());
+        }
+        row.conditions.extend(side.conditions(c));
+        row
     }
 }
 fn speech(input: Vec<TextOp>) -> String {
@@ -184,11 +208,15 @@ impl Game {
                 2 => "No compatible manual save.",
                 3 => "No earlier checkpoint yet.",
                 4 => "Could not write the quick save.",
+                6 => "No earlier turn in this battle yet.",
                 _ => "No compatible quick save.",
             });
             return;
         }
         if kind == 4 {
+            if self.ui.page == BattleSaves {
+                self.ui.goto(Battle);
+            }
             self.ui.notice("Quick save made.");
         } else if kind == 1 {
             self.ui.goto(Start);
@@ -269,8 +297,11 @@ impl Game {
             .as_ref()
             .filter(|_| !matches!(u.page, Title | Intro | Name | Learn | ConfirmMove(_)))
         {
-            p.foe = b.foes.first().map(|m| Panel::member(&c, m));
-            p.lead = j.party.first().map(|m| Panel::member(&c, m));
+            p.foe = b.foes.first().map(|m| Panel::battler(&c, m, &b.sides[1]));
+            p.lead = j.party.first().map(|m| Panel::battler(&c, m, &b.sides[0]));
+        }
+        if u.playing {
+            p.turn = j.battle.as_ref().map(|b| b.turns);
         }
         let title = match u.page {
             Field => unreachable!(),
@@ -331,7 +362,7 @@ impl Game {
                 if self.has_terminal() {
                     p.row("PC", "Storage", "desktopcomputer");
                 }
-                p.row("Load quick save", "Made with Select", "clock.arrow.circlepath");
+                p.row("Load quick save", "Field or battle", "clock.arrow.circlepath");
                 p.row("Return to game", "", "arrow.uturn.left");
                 "Menu"
             }
@@ -478,19 +509,41 @@ impl Game {
                 "Buy one"
             }
             Heal => {
+                p.subtitle = format!("Party  ·  {} / 6", j.party.len());
+                p.care = j.party.iter().map(|m| Panel::member(&c, m)).collect();
                 p.row("Restore party", "HP, status and PP", "cross.case.fill");
                 "Care center"
             }
             Battle => {
-                p.row("Fight", "", "bolt.fill");
-                p.row("Bag", "", "bag.fill");
-                p.row("Switch", "", "arrow.left.arrow.right");
+                if let Some(command) = j.battle.as_ref().and_then(|b| b.sides[0].next_command(&c)) {
+                    p.row(command, "Advance one turn", "forward.end.fill");
+                } else {
+                    p.row("Fight", "", "bolt.fill");
+                    p.row("Bag", "", "bag.fill");
+                    p.row("Switch", "", "arrow.left.arrow.right");
+                    if j.opponent.is_none() {
+                        p.row("Run", "", "figure.run");
+                    }
+                }
                 if j.opponent.is_none() {
-                    p.row("Run", "", "figure.run");
                     "Wild encounter"
                 } else {
                     "Trainer battle"
                 }
+            }
+            BattleSaves => {
+                p.row("Quick save", "Save this turn in the quick slot", "bookmark.fill");
+                p.row(
+                    "Load quick save",
+                    "Go to the last quick save",
+                    "clock.arrow.circlepath",
+                );
+                p.row(
+                    "Rewind turn",
+                    "Undo your last battle action",
+                    "arrow.uturn.backward",
+                );
+                "Battle saves"
             }
             Learn | ConfirmMove(_) => {
                 let (index, id) = j.learning().expect("a move is waiting");
@@ -535,15 +588,36 @@ impl Game {
                 }
             }
             Skills => {
-                if let Some(m) = j.party.first() {
-                    for (id, pp) in m.moves.into_iter().zip(m.pp) {
-                        if id != 0 {
-                            p.row(c.skill_name(id), format!("{pp} PP"), "bolt.fill");
+                if let (Some(m), Some(b)) = (j.party.first(), &j.battle) {
+                    let side = &b.sides[0];
+                    if !side.choices(m).is_empty() {
+                        for (id, pp) in side.loadout(m) {
+                            if id == 0 {
+                                continue;
+                            }
+                            let skill = c.skill(id);
+                            let note = if side.disabled_move(id) {
+                                "Disabled"
+                            } else if pp == 0 {
+                                "Exhausted"
+                            } else {
+                                match skill.effect {
+                                    fx::VANISH | fx::CHARGE => "Two turns",
+                                    fx::FRENZY | fx::BIND | fx::RAGE => "Locks in",
+                                    fx::STORE => "Stores damage",
+                                    fx::RECHARGE => "Needs rest",
+                                    fx::PRIORITY => "Fast",
+                                    fx::RECOIL => "Recoil",
+                                    _ if skill.power == 0 => "Status",
+                                    _ => "Attack",
+                                }
+                            };
+                            p.row(c.skill_name(id), format!("{pp} PP  ·  {note}"), "bolt.fill");
                         }
                     }
                 }
                 if p.rows.is_empty() {
-                    p.row("Last resort", "Recoil", "bolt");
+                    p.row("Last resort", "No usable moves  ·  Recoil", "bolt");
                 }
                 "Fight"
             }
@@ -551,7 +625,8 @@ impl Game {
                 p.body = match u.page {
                     Save => "Replace your manual save? Auto-resume stays separate.",
                     Load => "Replace this session with your manual save?",
-                    QuickLoad => "Return to your last Select quick save?",
+                    QuickLoad => "Replace this session with your last quick save?",
+                    Rewind if j.battle.is_some() => "Undo the last turn? Your quick save stays intact.",
                     _ => "Go back about five seconds?",
                 }
                 .into();
@@ -561,6 +636,7 @@ impl Game {
                     Save => "Save game",
                     Load => "Load save",
                     QuickLoad => "Load quick save",
+                    Rewind if j.battle.is_some() => "Rewind turn",
                     _ => "Rewind",
                 }
             }
@@ -606,7 +682,17 @@ impl Game {
             }
             return true;
         }
-        if pressed.contains(B::B) || pressed.contains(B::START) && self.ui.page == Start {
+        if self.ui.page == Battle && pressed.contains(B::START) {
+            self.ui.goto(BattleSaves);
+            self.ui.sound = 1;
+        } else if self.ui.playing
+            && pressed.contains(B::SELECT)
+            && !matches!(self.ui.page, Name | Editor | Save | Load | QuickLoad | Rewind)
+        {
+            self.ui.request = 4;
+        } else if pressed.contains(B::B)
+            || pressed.contains(B::START) && matches!(self.ui.page, Start | BattleSaves)
+        {
             self.back();
         } else if pressed.intersects(B::A | B::START) {
             self.choose(self.ui.cursor);
@@ -639,7 +725,8 @@ impl Game {
             Intro => Title,
             Name => Intro,
             Start | Heal | Storage | Shop => Field,
-            Skills | Swap => Battle,
+            Skills | Swap | BattleSaves => Battle,
+            QuickLoad | Rewind if self.journey.battle.is_some() => BattleSaves,
             Learn => ConfirmMove(None),
             ConfirmMove(_) => Learn,
             Member(_) => Party,
@@ -776,6 +863,12 @@ impl Game {
                 u.sound = 4;
                 u.notice("Party fully restored.");
             }
+            BattleSaves => match i {
+                0 => u.request = 4,
+                1 => u.goto(QuickLoad),
+                _ => u.goto(Rewind),
+            },
+            Battle if j.battle.as_ref().is_some_and(|b| b.sides[0].committed()) => self.turn(Action::Advance),
             Battle => match i {
                 0 => u.goto(Skills),
                 1 => u.goto(Bag),
@@ -801,14 +894,28 @@ impl Game {
             }
             Swap => self.turn(Action::Switch(i)),
             Skills => {
-                let slot = j.party[0]
-                    .moves
+                let Some(b) = &j.battle else {
+                    return;
+                };
+                let side = &b.sides[0];
+                let moves = side.loadout(&j.party[0]);
+                let slot = moves
                     .iter()
                     .enumerate()
-                    .filter(|(_, m)| **m != 0)
+                    .filter(|(_, (id, _))| *id != 0)
                     .nth(i)
-                    .map(|(n, _)| n)
-                    .unwrap_or(0);
+                    .map_or(0, |(n, _)| n);
+                if !side.choices(&j.party[0]).is_empty() {
+                    let (id, pp) = moves[slot];
+                    if side.disabled_move(id) || pp == 0 {
+                        u.notice(if pp == 0 {
+                            "No PP left. Choose another move."
+                        } else {
+                            "That move is disabled. Choose another move."
+                        });
+                        return;
+                    }
+                }
                 self.turn(Action::Move(slot));
             }
             Save | Load | Rewind | QuickLoad => {
@@ -817,10 +924,11 @@ impl Game {
                         Save => 1,
                         Load => 2,
                         QuickLoad => 5,
+                        Rewind if j.battle.is_some() => 6,
                         _ => 3,
                     }
                 } else {
-                    u.goto(Start)
+                    u.goto(if j.battle.is_some() { BattleSaves } else { Start })
                 }
             }
             _ => {}

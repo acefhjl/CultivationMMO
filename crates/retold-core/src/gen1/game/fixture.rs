@@ -16,6 +16,30 @@ pub fn demo(id: u8) -> Game {
         data[i..i + bytes.len()].copy_from_slice(bytes);
     };
     let m = u16::from(l.reds_house_2f);
+    // One step south of the test meadow, an original rest stop. Travel
+    // through a real map warp and interact with the desk, not a menu shortcut.
+    let clinic = l
+        .map_names
+        .iter()
+        .position(|name| *name == "VIRIDIAN_POKECENTER")
+        .unwrap() as u16;
+    put(l.map_header_banks.offset(clinic), &[23]);
+    put(l.map_header_pointers.offset(clinic * 2), &[0, 0x46]);
+    put(P::new(23, 0x4600), &[0, 5, 5, 0, 0x47, 0, 0x49, 0, 0, 0, 0, 0x48]);
+    put(
+        P::new(23, 0x4700),
+        &[
+            1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 3, 0, 1, 1, 1, 1, 1, 1,
+        ],
+    );
+    put(
+        P::new(23, 0x4800),
+        &[1, 1, 6, 4, 0, m as u8, 0, 1, 3, 11, 8, 255, 209, 1],
+    );
+    put(P::new(23, 0x4900), &[0, 0x4a]);
+    put(P::new(23, 0x4a00), &[0xff]);
+    put(l.warp_tile_id_pointers, &[0, 0x79]);
+    put(P::new(3, 0x7900), &[10, 255]);
     put(l.map_header_banks.offset(m), &[23]);
     put(l.map_header_pointers.offset(m * 2), &[0, 0x41]);
     put(P::new(23, 0x4100), &[0, 8, 8, 0, 0x42, 0, 0x45, 0, 0, 0, 0, 0x43]);
@@ -24,6 +48,7 @@ pub fn demo(id: u8) -> Game {
         for y in 0..8 {
             field[y * 8 + x] = match (x, y) {
                 (0, _) | (_, 0) | (7, _) | (_, 7) => 1,
+                (3, 4) => 3,
                 (3, _) => 2,
                 (4, 2) | (4, 3) | (2, 5) => 1,
                 _ => 0,
@@ -32,16 +57,19 @@ pub fn demo(id: u8) -> Game {
     }
     put(P::new(23, 0x4200), &field);
     // Items, mart counter and a trainer. Independent of all game maps.
-    put(
-        P::new(23, 0x4300),
-        &[
-            1, 0, 0, 3, 2, 9, 7, 255, 208, 129, 20, 3, 10, 9, 255, 210, 2, 4, 13, 9, 255, 209, 67, 201, 1,
-        ],
-    );
+    let mut objects = vec![1, 1, 8, 6, 0, clinic as u8, 0, 3];
+    objects.extend([2, 9, 7, 255, 208, 129, 20]);
+    objects.extend([3, 10, 9, 255, 210, 2]);
+    objects.extend([4, 13, 9, 255, 209, 67, 201, 1]);
+    put(P::new(23, 0x4300), &objects);
     put(P::new(23, 0x4500), &[0, 0, 0, 0x24, 0, 0]);
     put(P::new(0, 0x2400), &[0xfe, 2, 4, 20, 255]);
     put(l.tilesets, &[27, 0, 0x50, 0, 0x60, 0, 0x39, 255, 255, 255, 8, 0]);
-    put(P::new(0, 0x3900), &[7, 8, 255]);
+    put(P::new(0, 0x3900), &[7, 8, 10, 255]);
+    put(
+        P::new(27, 0x5030),
+        &[10, 10, 7, 7, 10, 10, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7],
+    );
     for (i, id) in [7, 9, 8].into_iter().enumerate() {
         put(P::new(27, 0x5000 + i as u16 * 16), &[id; 16]);
     }
@@ -49,6 +77,7 @@ pub fn demo(id: u8) -> Game {
         (7, [0, 0, 4, 0, 0, 0, 0, 32]),
         (8, [0, 66, 36, 0, 0, 8, 4, 0]),
         (9, [255, 129, 129, 129, 129, 129, 129, 255]),
+        (10, [255, 129, 153, 189, 189, 153, 129, 255]),
     ] {
         let bytes: Vec<u8> = rows
             .into_iter()
@@ -152,12 +181,26 @@ pub fn demo(id: u8) -> Game {
     // has four moves, so the player must choose whether to keep Ripple.
     put(
         P::new(14, 0x400c),
-        &[3, 12, 0, 3, 255, 10, 4, 11, 0, 3, 255, 20, 5, 0, 66, 3, 255, 15],
+        &[
+            3, 0x2b, 20, 3, 255, 10, 4, 11, 0, 3, 255, 20, 5, 0, 66, 3, 255, 15,
+        ],
+    );
+    // More invented moves for checking effect interpretation in real turns.
+    put(
+        P::new(14, 0x401e),
+        &[
+            6, 0x20, 0, 0, 255, 10, 7, 0x4f, 0, 0, 255, 10, 8, 0x43, 0, 0, 255, 10, 9, 0x56, 0, 0, 255, 10,
+            10, 0x32, 0, 0, 255, 10, 11, 0x38, 0, 0, 255, 10, 12, 0x55, 0, 0, 255, 10, 13, 0x50, 10, 3, 255,
+            10,
+        ],
     );
     put(P::new(14, if yellow { 0x71e5 } else { 0x705c }), &[0, 0x7a]);
     put(P::new(14, 0x7a00), &[1, 7, 3, 0, 4, 3, 6, 4, 7, 5, 0]);
     let mut names = Vec::new();
-    for label in ["Pulse", "Boost", "Glide", "Brace", "Ripple"] {
+    for label in [
+        "Pulse", "Boost", "Glide", "Brace", "Ripple", "Hush", "Shell", "Static", "Jam", "Surge", "Mend",
+        "Drift", "Bolt",
+    ] {
         names.extend(text::encode(label));
         names.push(0x50);
     }

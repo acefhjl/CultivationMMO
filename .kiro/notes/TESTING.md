@@ -11,6 +11,10 @@ from work in progress. The Plan tab tracks outstanding acceptance checks.
   checks the package, runs XCUITest and exports pictures. The menus operate on real
   engine sessions with a small original test world. This does not test a commercial
   cartridge, third-party file provider, external controller or physical-device audio.
+- The wild encounter UI test charges a move, saves it, releases it, rewinds one
+  turn and repeats the release. After relaunch it loads the prepaid move from the
+  independent quick slot, checks PP and a stat boost, catches a party member,
+  uses storage, walks through a warp and checks the care desk restored HP and PP.
 - On a combined candidate, verify real cartridge and ZIP selection in Files, movement,
   events, audio, controls and save migration. Verify old saves, manual save, resume and
   rewind separately. Never overwrite an original cartridge save during a transfer test.

@@ -8,12 +8,16 @@ installations are required. The Plan tab, not a successful package build, record
 - Cartridge library, overworld, dialogue and startup event; title, introductions read
   from a loaded file, names, Start menu, trainer card, party, index and inventory.
 - Field pickups, PC storage and buying/selling. Active-party healing, wild encounters,
-  trainer teams, capturing, some status and move effects, shared experience, effort
-  and level growth. Full move sets require a confirmed replacement or skip. Pending
-  choices and battle participation persist through a Retold save.
+  trainer teams, capturing, shared experience, effort and level growth. Cartridge
+  moves translate to engine effects, including delayed attacks, counters, decoys,
+  trapping, borrowed moves and escalating poison. Temporary effects and borrowed PP
+  stay separate from the permanent roster. Full move sets require a confirmed
+  replacement or skip. Pending choices and participation persist in a Retold save.
 - Versioned Retold saves, old resume migration, manual save, quick save, rewind, and
-  profile editing. Battery imports include profile, location, items, party, training
-  data, nicknames and PC boxes. Export updates a matching source copy, preserving
+  profile editing. In battle, Saves (Start on a controller) opens quick save/load and
+  undo for up to twelve actions in the current battle. A load starts a new undo list.
+- Battery imports include profile, location, items, party, training data, nicknames
+  and PC boxes. Export updates a matching source copy, preserving
   the original location and story flags. The device never overwrites the source.
 - Optional companion trail across map edges and resumes, mood responses, extra palette, voxel terrain,
   zoom, tilt, appearance selection, local JSON mods and rule controls.

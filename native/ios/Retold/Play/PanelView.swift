@@ -7,6 +7,7 @@ struct PanelView: View {
     let game: Game
     let select: (Int) -> Void
     let edit: (String, String, UInt32) -> Bool
+    let openSaves: () -> Void
     let leave: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var player = ""
@@ -21,29 +22,19 @@ struct PanelView: View {
     private var battle: Bool { panel.foe != nil }
     private var notice: Bool { !panel.log.isEmpty }
     private var heading: String { notice && panel.title.isEmpty ? "Field notes" : panel.title }
-    private var titleCaption: String { home ? "CARTRIDGE  /  \(game.name.uppercased())" : game.name.uppercased() + (battle ? "  /  BATTLE" : "  /  RETOLD") }
+    private var titleCaption: String { home ? "CARTRIDGE  /  \(game.name.uppercased())" : "\(game.name.uppercased())  /  RETOLD" }
     var body: some View {
         ZStack {
             Color(red: 0.049, green: 0.055, blue: 0.082).ignoresSafeArea()
             RadialGradient(colors: [accent.opacity(home ? 0.37 : 0.16), .clear], center: .topTrailing, startRadius: 0, endRadius: 440).ignoresSafeArea()
             VStack(spacing: 0) {
-                HStack {
-                    if panel.mode != "Battle" || notice {
-                        Button { home ? leave() : select(-1) } label: {
-                            Image(systemName: home ? "square.grid.2x2.fill" : "chevron.left")
-                                .font(.body.bold()).frame(width: 44, height: 44)
-                                .background(.white.opacity(0.08), in: Circle())
-                        }.accessibilityLabel(home ? "Games" : "Back")
-                    }
-                    Spacer()
-                    Text(titleCaption).font(.caption.monospaced().bold()).tracking(1.3).foregroundStyle(.white.opacity(0.78))
-                }.padding(.bottom, 14)
+                navigation.padding(.bottom, 14)
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             if home { titleArt }
                             Text(heading).font(.system(size: home ? 52 : 34, weight: .heavy, design: .rounded))
-                                .tracking(-1.2).accessibilityAddTraits(.isHeader).accessibilityIdentifier("panel-heading")
+                                .tracking(-1.2).accessibilityAddTraits(.isHeader).accessibilityIdentifier("panel-heading").id("heading")
                             if !home && !panel.subtitle.isEmpty {
                                 Text(panel.subtitle).font(.subheadline.monospaced().bold()).foregroundStyle(.secondary)
                             }
@@ -53,6 +44,7 @@ struct PanelView: View {
                                     health(lead, label: "YOUR LEAD", tint: .mint)
                                 }
                             }
+                            if panel.mode == "Heal", !notice { careRoster }
                             if notice {
                                 Text(panel.log.joined(separator: "\n")).font(.body.weight(.medium)).lineSpacing(5)
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(18)
@@ -76,6 +68,9 @@ struct PanelView: View {
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .onChange(of: panel.cursor) { _, index in proxy.scrollTo(index) }
+                    .onChange(of: notice) { _, _ in
+                        if battle { proxy.scrollTo("heading", anchor: .top) }
+                    }
                 }
             }.frame(maxWidth: 540).padding(.horizontal, 22).padding(.top, 8)
         }.foregroundStyle(.white).buttonStyle(.plain)
@@ -84,6 +79,47 @@ struct PanelView: View {
             Button("Replace auto-resume", role: .destructive, action: commit)
             Button("Cancel", role: .cancel) {}
         } message: { Text("Your manual save will stay available.") }
+    }
+    private var careRoster: some View {
+        VStack(spacing: 14) {
+            ForEach(panel.care.indices, id: \.self) { index in
+                let member = panel.care[index]
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text(member.title).font(.system(.headline, design: .rounded))
+                        Spacer()
+                        Text(member.detail).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    }
+                    ProgressView(value: member.health ?? 0).tint((member.health ?? 0) < 0.25 ? .orange : .mint)
+                }
+            }
+        }.padding(18).background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 18))
+    }
+    private var navigation: some View {
+        HStack {
+            if panel.mode != "Battle" || notice {
+                Button { home ? leave() : select(-1) } label: {
+                    Image(systemName: home ? "square.grid.2x2.fill" : "chevron.left")
+                        .font(.body.bold()).frame(width: 44, height: 44)
+                        .background(.white.opacity(0.08), in: Circle())
+                }.accessibilityLabel(home ? "Games" : "Back")
+            } else {
+                Button(action: openSaves) {
+                    Label("Saves", systemImage: "bookmark.fill")
+                        .font(.subheadline.bold()).padding(.horizontal, 15).frame(height: 44)
+                        .background(.white.opacity(0.09), in: Capsule())
+                }.accessibilityLabel("Battle saves")
+            }
+            Spacer()
+            if battle, let turn = panel.turn {
+                Text("TURN \(Int(turn) + 1)")
+                    .font(.caption.monospaced().bold()).tracking(1.4)
+                    .foregroundStyle(.white.opacity(0.77))
+                    .accessibilityIdentifier("turn-number")
+            } else {
+                Text(titleCaption).font(.caption.monospaced().bold()).tracking(1.3).foregroundStyle(.white.opacity(0.78))
+            }
+        }
     }
     private var titleArt: some View {
         ZStack {
@@ -110,7 +146,18 @@ struct PanelView: View {
             }
             ProgressView(value: member.health ?? 0).tint(tint)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.44 / Double(max(1,Settings.shared.battleSpeed))), value: member.health)
-            Text(member.detail).font(.caption.monospaced()).foregroundStyle(.secondary)
+            Text(member.detail).font(.caption.monospaced()).foregroundStyle(.white.opacity(0.76))
+            if !member.conditions.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Image(systemName: "waveform.path.ecg").accessibilityHidden(true)
+                    Text(member.conditions.joined(separator: "  ·  "))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.system(.footnote, design: .rounded, weight: .semibold))
+                .foregroundStyle(tint)
+                .padding(.vertical, 5).padding(.horizontal, 10)
+                .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
+            }
         }.padding(16).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
     }
     private func row(_ row: PlayPanel.Row, selected: Bool, action: @escaping () -> Void) -> some View {
