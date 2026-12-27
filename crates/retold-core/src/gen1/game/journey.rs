@@ -113,6 +113,8 @@ impl Journey {
         let member = |m: &Member| {
             m.valid()
                 && c.dex(m.species) != 0
+                && m.pp.iter().all(|&n| n < 64)
+                && m.xp <= 0xffffff
                 && m.moves.iter().all(|&v| v <= 165)
                 && m.stats.iter().all(|&x| x <= 999)
         };
@@ -168,12 +170,22 @@ impl Game {
     pub fn save(&self) -> Vec<u8> {
         let p = &self.ow.player;
         let mut out = b"RTLD".to_vec();
-        out.extend([3, self.id as u8, self.map_id()]);
+        // Keep a cartridge import and its matching source together. Version 4
+        // appends the fixed-size source image before the checksum. Normal
+        // Retold saves continue using v3, with no extra bytes.
+        out.extend([
+            if self.battery.is_some() { 4 } else { 3 },
+            self.id as u8,
+            self.map_id(),
+        ]);
         out.extend((p.x as i16).to_le_bytes());
         out.extend((p.y as i16).to_le_bytes());
         out.extend([p.facing as u8, self.ow.last_map, self.progress.save()]);
         if serde_json::to_writer(&mut out, &self.journey).is_err() {
             return vec![];
+        }
+        if let Some(battery) = &self.battery {
+            out.extend_from_slice(battery);
         }
         let check = adler2::adler32_slice(&out);
         out.extend(check.to_le_bytes());
@@ -187,6 +199,7 @@ impl Game {
         {
             return false;
         }
+        let mut battery = None;
         let (progress, journey) = match data[4] {
             1 if data.len() <= 13 => (Progress::Exploring, Journey::default()),
             2 if data.len() == 14 => {
@@ -202,7 +215,7 @@ impl Game {
                 }
                 (progress, j)
             }
-            3 if data.len() > 18 => {
+            3 | 4 if data.len() > 18 => {
                 let end = data.len() - 4;
                 if adler2::adler32_slice(&data[..end]).to_le_bytes() != data[end..] {
                     return false;
@@ -210,10 +223,21 @@ impl Game {
                 let Some(progress) = Progress::load(self.id, data[13]) else {
                     return false;
                 };
+                let end = if data[4] == 4 {
+                    if end <= 14 + 32768 {
+                        return false;
+                    }
+                    battery = Some(&data[end - 32768..end]);
+                    end - 32768
+                } else {
+                    end
+                };
                 let Ok(j) = serde_json::from_slice::<Journey>(&data[14..end]) else {
                     return false;
                 };
-                if !j.valid(&self.book()) {
+                if !j.valid(&self.book())
+                    || battery.is_some_and(|s| !super::transfer::matches(s, &j, &self.book()))
+                {
                     return false;
                 }
                 (progress, j)
@@ -235,6 +259,7 @@ impl Game {
         self.player_name = text::encode(&journey.player);
         self.rival_name = text::encode(&journey.rival);
         self.journey = journey;
+        self.battery = battery.map(<[u8]>::to_vec);
         self.apply_objects();
         self.prev = Buttons::empty();
         self.after = After::Close;

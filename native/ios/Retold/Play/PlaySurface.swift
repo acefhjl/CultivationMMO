@@ -48,7 +48,6 @@ final class PlaySurface: UIView {
         let native = bytes.starts(with: [82, 84, 76, 68])
         guard (native ? session.load(bytes) : session.readBattery(bytes)) else { return false }
         do {
-            if !native { try Cartridges.shared.keepSource(game, data: bytes) }
             try Cartridges.shared.replaceResume(game, data: session.save())
         } catch {
             _ = session.load(backup)
@@ -66,9 +65,10 @@ final class PlaySurface: UIView {
         if request != 0 {
             var ok = false
             switch request {
-            case 1: ok = Cartridges.shared.writeManual(game, session.save())
-            case 2:
-                if let slot = Cartridges.shared.manual(game), session.load(slot) {
+            case 1, 4:
+                ok = Cartridges.shared.write(game, session.save(), slot: request == 1 ? .manual : .quick)
+            case 2, 5:
+                if let slot = Cartridges.shared.read(game, slot: request == 2 ? .manual : .quick), session.load(slot) {
                     history.removeAll()
                     ok = true
                 }

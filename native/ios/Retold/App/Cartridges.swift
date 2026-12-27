@@ -10,6 +10,15 @@ final class Cartridges: ObservableObject {
 
     private let root: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-retoldField") {
+            // UI test cases use separate, persistent sandboxes, including on relaunch.
+            let suite = UserDefaults.standard.string(forKey: "retoldTestSuite") ?? "field"
+            if ["field", "transfer", "battle", "names"].contains(suite) {
+                return base.appendingPathComponent("Retold-" + suite, isDirectory: true)
+            }
+        }
+        #endif
         return base.appendingPathComponent("Retold", isDirectory: true)
     }()
 
@@ -56,15 +65,18 @@ final class Cartridges: ObservableObject {
         try? data.write(to: resumeURL(g), options: .atomic)
     }
 
-    private func manualURL(_ g: Game) -> URL { saveFolder.appendingPathComponent("\(g.rawValue).manual") }
-    func manual(_ g: Game) -> Data? { try? Data(contentsOf: manualURL(g)) }
-    func writeManual(_ g: Game, _ data: Data) -> Bool {
+    enum Slot: String { case manual, quick }
+    private func slotURL(_ g: Game, _ slot: Slot) -> URL {
+        saveFolder.appendingPathComponent("\(g.rawValue).\(slot.rawValue)")
+    }
+    func read(_ g: Game, slot: Slot) -> Data? { try? Data(contentsOf: slotURL(g, slot)) }
+    func write(_ g: Game, _ data: Data, slot: Slot) -> Bool {
         guard !data.isEmpty else { return false }
-        do { try data.write(to: manualURL(g), options: .atomic); return true } catch { return false }
+        do { try data.write(to: slotURL(g, slot), options: .atomic); return true } catch { return false }
     }
 
-    private func sourceURL(_ g: Game) -> URL { saveFolder.appendingPathComponent("\(g.rawValue).source") }
-    func source(_ g: Game) -> Data? { try? Data(contentsOf: sourceURL(g)) }
-    func keepSource(_ g: Game, data: Data) throws { try data.write(to: sourceURL(g), options: .atomic) }
-    func replaceResume(_ g: Game, data: Data) throws { try data.write(to: resumeURL(g), options: .atomic) }
+    func replaceResume(_ g: Game, data: Data) throws {
+        guard !data.isEmpty else { throw CocoaError(.fileWriteUnknown) }
+        try data.write(to: resumeURL(g), options: .atomic)
+    }
 }

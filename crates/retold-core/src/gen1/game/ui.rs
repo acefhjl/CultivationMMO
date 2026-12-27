@@ -35,6 +35,7 @@ pub(super) enum Page {
     Save,
     Load,
     Rewind,
+    QuickLoad,
     Editor,
 }
 #[derive(Default)]
@@ -114,7 +115,7 @@ impl Panel {
             _ => "",
         };
         Row {
-            title: c.name(m.species),
+            title: m.display_name(c),
             detail: format!("Lv. {}    {} / {} HP  {}", m.level, m.hp, m.stats[0], status),
             health: Some(f32::from(m.hp) / f32::from(m.stats[0].max(1))),
             icon: "bolt.heart.fill".into(),
@@ -170,11 +171,15 @@ impl Game {
             self.ui.notice(match kind {
                 1 => "Could not write the save.",
                 2 => "No compatible manual save.",
-                _ => "No earlier checkpoint yet.",
+                3 => "No earlier checkpoint yet.",
+                4 => "Could not write the quick save.",
+                _ => "No compatible quick save.",
             });
             return;
         }
-        if kind == 1 {
+        if kind == 4 {
+            self.ui.notice("Quick save made.");
+        } else if kind == 1 {
             self.ui.goto(Start);
             self.ui.notice("Progress saved.");
         }
@@ -202,6 +207,7 @@ impl Game {
             };
             self.ow = ow;
             self.journey = Default::default();
+            self.battery = None;
             self.progress = super::Progress::Exploring;
             self.after = super::After::Close;
             self.textbox = None;
@@ -311,6 +317,7 @@ impl Game {
                 if self.has_terminal() {
                     p.row("PC", "Storage", "desktopcomputer");
                 }
+                p.row("Load quick save", "Made with Select", "clock.arrow.circlepath");
                 p.row("Return to game", "", "arrow.uturn.left");
                 "Menu"
             }
@@ -341,7 +348,7 @@ impl Game {
             Member(i) => {
                 if let Some(m) = j.party.get(i) {
                     let [hp, atk, def, speed, special] = m.stats;
-                    p.subtitle = c.name(m.species);
+                    p.subtitle = m.display_name(&c);
                     p.body=format!("Level {}    HP {} / {hp}\nAttack {atk}    Defense {def}\nSpeed {speed}    Special {special}\n{} XP",m.level,m.hp,m.xp);
                     for (id, pp) in m.moves.into_iter().zip(m.pp) {
                         if id != 0 {
@@ -476,10 +483,11 @@ impl Game {
                 }
                 "Fight"
             }
-            Save | Load | Rewind => {
+            Save | Load | Rewind | QuickLoad => {
                 p.body = match u.page {
                     Save => "Replace your manual save? Auto-resume stays separate.",
                     Load => "Replace this session with your manual save?",
+                    QuickLoad => "Return to your last Select quick save?",
                     _ => "Go back about five seconds?",
                 }
                 .into();
@@ -488,6 +496,7 @@ impl Game {
                 match u.page {
                     Save => "Save game",
                     Load => "Load save",
+                    QuickLoad => "Load quick save",
                     _ => "Rewind",
                 }
             }
@@ -513,7 +522,7 @@ impl Game {
                     return true;
                 }
                 if pressed.contains(B::SELECT) {
-                    self.ui.request = 1;
+                    self.ui.request = 4;
                     return true;
                 }
                 if pressed.contains(B::A)
@@ -612,7 +621,8 @@ impl Game {
                     Load,
                     Rewind,
                     Editor,
-                    if has_pc { Storage } else { Field },
+                    if has_pc { Storage } else { QuickLoad },
+                    if has_pc { QuickLoad } else { Field },
                     Field,
                 ][i],
             ),
@@ -718,11 +728,12 @@ impl Game {
                     .unwrap_or(0);
                 self.turn(Action::Move(slot));
             }
-            Save | Load | Rewind => {
+            Save | Load | Rewind | QuickLoad => {
                 if i == 0 {
                     u.request = match u.page {
                         Save => 1,
                         Load => 2,
+                        QuickLoad => 5,
                         _ => 3,
                     }
                 } else {

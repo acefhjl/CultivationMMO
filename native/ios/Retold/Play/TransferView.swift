@@ -1,17 +1,16 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
 
 /// Files always supplies a copy. Keep the original battery image separate
-/// from both Retold slots. Export never writes back into the source URL.
+/// from the manual and quick save slots. Export never writes back into the source URL.
 struct TransferView: View {
     let game: Game
     let surface: PlaySurface
     @Environment(\.dismiss) private var dismiss
-    @State private var importing = false
-    @State private var exporting = false
+    @State private var request = 0
+    @State private var exportURL: URL?
     @State private var prompt = false
-    @State private var output = SaveFile(bytes: Data())
-    @State private var filename = ""
     @State private var incoming: Data?
     @State private var message: String?
     @State private var hasSource = false
@@ -21,7 +20,7 @@ struct TransferView: View {
             Form {
                 Section {
                     Button { export(battery: false) } label: { Label("Export progress", systemImage: "square.and.arrow.up") }
-                    Button { importing = true } label: { Label("Import save", systemImage: "square.and.arrow.down") }
+                    Button { exportURL = nil; request += 1 } label: { Label("Import save", systemImage: "square.and.arrow.down") }
                 } header: { Text("Retold") } footer: {
                     Text("Open a Retold backup or a 32 KB cartridge save for \(game.name). Import replaces auto-resume, not the manual slot.")
                 }
@@ -29,25 +28,22 @@ struct TransferView: View {
                     Section {
                         Button { export(battery: true) } label: { Label("Export updated copy", systemImage: "doc.on.doc") }
                     } header: { Text("Cartridge copy") } footer: {
-                        Text("Updates the names, funds, items and matching party in a copy of your imported save. The cartridge’s original location, boxes and story are preserved.")
+                        Text("Includes your party, PC boxes, items, funds, names and Pokédex. The copy keeps the original location and story progress.")
                     }
                 }
             }
             .navigationTitle("Save transfer").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .onAppear { hasSource = Cartridges.shared.source(game) != nil }
-            .sheet(isPresented: $importing, onDismiss: { if incoming != nil { prompt = true } }) {
-                SavePicker { result in
-                    importing = false
-                    switch result {
-                    case .success(let bytes): incoming = bytes
-                    case .failure(let error): message = error.localizedDescription
-                    }
+            .onAppear { hasSource = surface.session?.exportBattery() != nil }
+            .background(SavePicker(request: request, exportURL: exportURL) { result in
+                switch result {
+                case .success(let bytes?):
+                    incoming = bytes
+                    prompt = true
+                case .success(nil): break
+                case .failure(let error): message = error.localizedDescription
                 }
-            }
-            .fileExporter(isPresented: $exporting, document: output, contentType: .data, defaultFilename: filename) { result in
-                if case .failure(let error) = result { message = error.localizedDescription }
-            }
+            })
             .alert("Load this save?", isPresented: $prompt) {
                 Button("Cancel", role: .cancel) { incoming = nil }
                 Button("Replace auto-resume", role: .destructive) {
@@ -57,56 +53,101 @@ struct TransferView: View {
                     else { message = "This save could not be loaded. Your progress is unchanged." }
                 }
             } message: {
-                Text("Use a save from \(game.name). Cartridge imports carry your profile, location, active party, items and Pokédex, not boxed members or story scripts.")
+                Text("Use a save from \(game.name). Cartridge imports include your profile, location, party, PC boxes, items and Pokédex. Story scripts don’t transfer.")
             }
             .alert("Save transfer", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) { Button("OK") { message = nil } } message: { Text(message ?? "") }
         }
     }
     private func export(battery: Bool) {
         guard let session = surface.session else { return }
+        let data: Data
+        let filename: String
         if battery {
-            guard let data = Cartridges.shared.source(game), let copy = session.patchBattery(data) else {
-                message = "The party or storage has changed. Export a Retold backup to keep all changes."
+            guard let copy = session.exportBattery() else {
+                message = "Couldn’t safely update the cartridge copy. Export a Retold backup instead."
                 return
             }
-            output = SaveFile(bytes: copy); filename = "\(game.name)-copy.sav"
+            data = copy; filename = "\(game.name)-copy.sav"
         } else {
-            output = SaveFile(bytes: session.save()); filename = "\(game.name).retold"
+            data = session.save(); filename = "\(game.name).retold"
         }
-        exporting = true
+        do {
+            guard !data.isEmpty else { throw CocoaError(.fileWriteUnknown) }
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("RetoldExports", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent(filename)
+            try data.write(to: url, options: .atomic)
+            exportURL = url
+            request += 1
+        } catch { message = error.localizedDescription }
     }
 }
 
-private struct SaveFile: FileDocument {
-    static var readableContentTypes: [UTType] { [.data] }
-    let bytes: Data
-    init(bytes: Data) { self.bytes = bytes }
-    init(configuration: ReadConfiguration) throws {
-        guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
-        bytes = data
-    }
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: bytes) }
-}
-
+/// Use the same permanent anchor and dismissal ordering as cartridge imports.
+/// The delegate, not sheet.onDismiss, owns the result. This also preserves the
+/// exact .sav and .retold file extensions when the provider doesn't know them.
 struct SavePicker: UIViewControllerRepresentable {
+    let request: Int
+    var exportURL: URL? = nil
+    var limit = 524288
     let finish: (Result<Data?, Error>) -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(finish) }
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
-        picker.delegate = context.coordinator
+    func makeCoordinator() -> Coordinator { Coordinator(request) }
+    func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
+    func updateUIViewController(_ presenter: UIViewController, context: Context) {
+        let c = context.coordinator
+        guard request != c.request else { return }
+        c.request = request
+        let picker: UIDocumentPickerViewController
+        if let exportURL {
+            picker = UIDocumentPickerViewController(forExporting: [exportURL], asCopy: true)
+        } else {
+            picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
+            picker.allowsMultipleSelection = false
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-retoldField") {
+            picker.directoryURL = URL.documentsDirectory
+        }
+        #endif
         picker.shouldShowFileExtensions = true
-        return picker
+        picker.delegate = c
+        c.active = picker
+        c.selection = self
+        presenter.present(picker, animated: true)
     }
-    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
     @MainActor final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let finish: (Result<Data?, Error>) -> Void
-        init(_ finish: @escaping (Result<Data?, Error>) -> Void) { self.finish = finish }
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(.success(nil)) }
+        var request: Int
+        var selection: SavePicker?
+        weak var active: UIDocumentPickerViewController?
+        init(_ value: Int) { request = value }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            if active === controller { active = nil; selection = nil }
+        }
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            finish(Result {
-                guard let url = urls.first, let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 524288 else { throw CocoaError(.fileReadCorruptFile) }
-                return try Data(contentsOf: url)
-            })
+            guard controller === active, let selection else { return }
+            active = nil
+            self.selection = nil
+            guard selection.exportURL == nil else { return }
+            let result = Result<Data?, Error> {
+                guard let url = urls.first else { throw CocoaError(.fileReadUnknown) }
+                let file = try FileHandle(forReadingFrom: url)
+                defer { try? file.close() }
+                guard let data = try file.read(upToCount: selection.limit + 1), !data.isEmpty, data.count <= selection.limit else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                return data
+            }
+            var delivered = false
+            let done = {
+                guard !delivered, self.request == selection.request else { return }
+                delivered = true
+                selection.finish(result)
+            }
+            if controller.isBeingDismissed, let transition = controller.transitionCoordinator,
+               transition.animate(alongsideTransition: nil, completion: { _ in done() }) { return }
+            if controller.presentingViewController != nil && !controller.isBeingDismissed {
+                controller.dismiss(animated: true, completion: done)
+            } else { done() }
         }
     }
 }

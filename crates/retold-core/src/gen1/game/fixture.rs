@@ -142,6 +142,16 @@ pub fn demo(id: u8) -> Game {
     );
     put(P::new(14, if yellow { 0x5dd1 } else { 0x5d3b }), &[0, 0x6d]);
     put(P::new(14, 0x6d00), &[255, 3, 2, 4, 3, 0]);
+    // Only the first introduction page contains sample text. Terminate the
+    // others explicitly instead of decoding the unused area as commands.
+    let pages = if yellow {
+        [0x4814, 0x4848, 0x48ae, 0x48c9, 0x492c]
+    } else {
+        [0x647f, 0x64b3, 0x6519, 0x6534, 0x6597]
+    };
+    for addr in pages {
+        put(P::new(if yellow { 0x28 } else { 0x22 }, addr), &[0x50]);
+    }
     let mut hello = vec![0];
     hello.extend(text::encode(
         "Every expedition starts with a name. Pick yours and a name for your rival.",
@@ -166,4 +176,9 @@ pub fn demo(id: u8) -> Game {
     g.journey.player = "Ari".into();
     g.player_name = text::encode("Ari");
     g
+}
+
+/// A complete synthetic save for selecting through the real Files UI.
+pub fn sample_save() -> Vec<u8> {
+    super::transfer::battery(1)
 }

@@ -664,9 +664,9 @@ fn old_partner_save_migrates_without_losing_location_or_inventory() {
         tap(&mut g, B::B);
         tap(&mut g, B::B);
         tap(&mut g, B::SELECT);
-        assert_eq!(g.request(), 1);
+        assert_eq!(g.request(), 4);
         assert_eq!(g.request(), 0);
-        g.io_result(1, false);
+        g.io_result(4, false);
         assert!(snapshot(&g)["log"][0].as_str().unwrap().contains("Could not"));
         assert!(g.load(&checkpoint));
         assert_eq!(g.save(), checkpoint);
@@ -702,4 +702,25 @@ fn bag_and_healing_change_only_the_chosen_party_member() {
         assert_eq!(m.hp, m.stats[0]);
         assert_eq!(m.status, 0);
     }
+}
+
+#[test]
+fn select_quick_save_cannot_write_the_manual_slot() {
+    let mut g = fixture::demo(1);
+    tap(&mut g, B::SELECT);
+    assert_eq!(g.request(), 4);
+    g.io_result(4, true);
+    tap(&mut g, B::A);
+    tap(&mut g, B::START);
+    select(&mut g, "Load quick save");
+    select(&mut g, "Confirm");
+    assert_eq!(g.request(), 5);
+    g.back();
+    select(&mut g, "Load save");
+    select(&mut g, "Confirm");
+    assert_eq!(g.request(), 2);
+    g.back();
+    select(&mut g, "Save");
+    select(&mut g, "Confirm");
+    assert_eq!(g.request(), 1);
 }

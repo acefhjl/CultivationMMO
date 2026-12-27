@@ -7,7 +7,7 @@ final class RetoldUITests: XCTestCase {
         continueAfterFailure = false
     }
     override func tearDown() {
-        if testRun?.hasSucceeded == false { photo("failure") }
+        if (testRun?.failureCount ?? 0) > 0 { photo("failure") }
         super.tearDown()
     }
     func photo(_ name: String) {
@@ -63,7 +63,7 @@ final class RetoldUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Retold"].waitForExistence(timeout: 5))
     }
     func testFieldMenuAndResume() {
-        app.launchArguments = ["-retoldField"]
+        app.launchArguments = ["-retoldField", "-retoldTestSuite", "field", "-terrain", "NO"]
         app.launch()
         heading("Retold")
         photo("title")
@@ -101,10 +101,13 @@ final class RetoldUITests: XCTestCase {
         right.tap()
         Thread.sleep(forTimeInterval: 0.6)
         tapPad("A", fallback: a)
-        heading("Mart")
-        button("Buy"); heading("Buy one"); button("Capsule")
+        heading("Mart"); photo("mart")
+        button("Buy"); heading("Buy one"); photo("buy"); button("Capsule")
         XCTAssertTrue(app.staticTexts["Bought Capsule."].waitForExistence(timeout: 6))
         button("Continue"); button("Back"); button("Back")
+        tapPad("SELECT", fallback: CGVector(dx: 0.39, dy: 0.94))
+        XCTAssertTrue(app.staticTexts["Quick save made."].waitForExistence(timeout: 6))
+        button("Continue")
         button("Pause"); button("Save transfer")
         XCTAssertTrue(app.buttons["Import save"].waitForExistence(timeout: 6))
         photo("transfer"); button("Done")
@@ -118,5 +121,101 @@ final class RetoldUITests: XCTestCase {
         button("Back"); button("Load save"); button("Confirm")
         pressStart(); button("Bag"); heading("Bag")
         XCTAssertFalse(app.buttons["Tonic"].exists)
+        button("Back"); button("Load quick save"); button("Confirm")
+        pressStart(); button("Bag"); heading("Bag"); XCTAssertTrue(app.buttons["Tonic"].exists)
+    }
+
+    func launchField(_ test: String) {
+        app.launchArguments = ["-retoldField", "-retoldTestSuite", test, "-terrain", "NO", "-walkSpeed", "1", "-encounters", "200"]
+        app.launch(); heading("Retold"); button("Continue")
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 8))
+    }
+    func testWildBattleAndCapture() {
+        launchField("battle")
+        for direction in [CGVector(dx: 0.25, dy: 0.81)] + Array(repeating: CGVector(dx: 0.37, dy: 0.75), count: 3) {
+            app.coordinate(withNormalizedOffset: direction).tap()
+            Thread.sleep(forTimeInterval: 0.6)
+        }
+        heading("Wild encounter"); photo("battle")
+        button("Fight"); heading("Fight"); button("Boost"); button("Continue")
+        button("Bag"); button("Supply")
+        XCTAssertTrue(app.staticTexts["Caught MOSS!"].waitForExistence(timeout: 6),app.debugDescription)
+        button("Continue"); pressStart(); button("Party"); heading("Party")
+        XCTAssertTrue(app.buttons["MOSS"].exists); photo("team")
+        button("MOSS"); heading("Summary"); photo("summary")
+        button("Back"); button("Back"); button("PC"); button("Deposit member"); button("MOSS")
+        button("Withdraw member"); button("MOSS"); heading("PC storage")
+    }
+    func file(_ name: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] %@", name)).firstMatch
+    }
+    func importFile(_ name: String) {
+        button("Import save")
+        let entry = file(name)
+        if !entry.waitForExistence(timeout: 6) {
+            photo("files")
+            if app.buttons["Browse"].firstMatch.exists { app.buttons["Browse"].firstMatch.tap() }
+            if file("On My iPhone").waitForExistence(timeout: 3) { file("On My iPhone").tap() }
+            if file("Retold").waitForExistence(timeout: 3) { file("Retold").tap() }
+        }
+        XCTAssertTrue(entry.waitForExistence(timeout: 6),app.debugDescription)
+        entry.tap()
+        if app.buttons["Open"].firstMatch.exists {app.buttons["Open"].firstMatch.tap()}
+        button("Replace auto-resume")
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 6),app.debugDescription)
+    }
+    func testSaveTransferThroughFiles() {
+        launchField("transfer")
+        button("Pause"); button("Save transfer"); importFile("June")
+        pressStart(); button("PC"); button("Withdraw member"); heading("Withdraw")
+        for name in ["DAWN", "DUSK", "SKY"] { XCTAssertTrue(app.buttons[name].exists) }
+        XCTAssertFalse(app.buttons["STALE"].exists)
+        button("DAWN"); heading("PC storage"); button("Back")
+        pressStart(); button("Party"); heading("Party"); XCTAssertTrue(app.buttons["DAWN"].exists)
+        button("PINE"); button("Make lead"); button("Back"); button("Back")
+        app.terminate(); app.launch(); heading("Retold"); button("Continue")
+        button("Pause"); button("Save transfer")
+        XCTAssertTrue(app.buttons["Export updated copy"].waitForExistence(timeout: 5))
+        photo("cartridge")
+        button("Export updated copy"); button("Save")
+        XCTAssertTrue(app.buttons["Import save"].waitForExistence(timeout: 8))
+        importFile("Red-copy")
+        pressStart(); button("Party"); heading("Party")
+        XCTAssertEqual(app.buttons["PINE"].frame.minY < app.buttons["BIRCH"].frame.minY,true)
+        XCTAssertTrue(app.buttons["DAWN"].exists); photo("restored")
+    }
+
+    func replaceField(_ id: String, _ value: String) {
+        let field = app.textFields[id]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        let old = (field.value as? String) ?? ""
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + value)
+    }
+    func testNewProfileAndManualCheckpoint() {
+        app.launchArguments = ["-retoldField", "-retoldTestSuite", "names", "-terrain", "NO"]
+        app.launch(); heading("Retold"); button("New game"); heading("Introduction")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'expedition'")).firstMatch.exists)
+        button("Choose names"); heading("Choose names")
+        replaceField("field-1", "JUNE"); replaceField("field-2", "VEGA")
+        app.textFields["field-2"].typeText("\n")
+        button("Begin"); button("Replace auto-resume")
+        pressStart(); button("PC"); button("Withdraw item"); button("Tonic"); button("Back")
+        tapPad("A", fallback: CGVector(dx: 0.86, dy: 0.72)); button("Continue")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.37, dy: 0.75)).tap()
+        Thread.sleep(forTimeInterval: 0.6)
+        tapPad("A", fallback: CGVector(dx: 0.86, dy: 0.72)); heading("Mart")
+        button("Buy"); button("Capsule"); button("Continue"); button("Back"); button("Back")
+        pressStart(); button("Save"); button("Confirm"); button("Continue")
+        button("Back"); app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.75)).tap()
+        Thread.sleep(forTimeInterval: 0.6)
+        pressStart(); button("Load save"); button("Confirm")
+        tapPad("A", fallback: CGVector(dx: 0.86, dy: 0.72)); heading("Mart"); button("Back")
+        pressStart(); button("Trainer card"); heading("Trainer card")
+        XCTAssertTrue(app.staticTexts["JUNE"].exists,app.debugDescription)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'VEGA' AND label CONTAINS '2800'")).firstMatch.exists)
+        photo("profile"); button("Back"); button("Bag"); heading("Bag")
+        XCTAssertTrue(app.buttons["Capsule"].exists)
+        XCTAssertTrue((app.buttons["Tonic"].value as? String)?.contains("2") == true)
     }
 }

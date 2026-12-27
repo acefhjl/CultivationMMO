@@ -57,6 +57,44 @@ pub struct Member {
     pub xp: u32,
     /// 0 clear, 1..=7 sleep turns, 8 poison, 16 burn, 32 frozen, 64 paralysis.
     pub status: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_slot: Option<u8>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub nickname: String,
+    #[serde(default)]
+    pub boosts: [u8; 4],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub training: Option<Training>,
+}
+
+/// Boxed members have no cached combat stats. Use their own training and
+/// four packed values both when withdrawing and at the next level.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Training {
+    pub genes: u16,
+    pub effort: [u16; 5],
+}
+impl Default for Training {
+    fn default() -> Self {
+        Self {
+            genes: 0x9888,
+            effort: [0; 5],
+        }
+    }
+}
+impl Training {
+    pub fn stats(&self, base: [u8; 5], level: u8) -> [u16; 5] {
+        let g = self.genes;
+        let d = [g >> 12, (g >> 8) & 15, (g >> 4) & 15, g & 15];
+        let health = d.iter().fold(0, |acc, n| acc * 2 + (n & 1));
+        std::array::from_fn(|i| {
+            let value = if i == 0 { health } else { d[i - 1] };
+            let e = u32::from(self.effort[i]);
+            let effort = (if e == 0 { 0 } else { (e - 1).isqrt() + 1 }).min(255) / 4;
+            let stat = (2 * (u32::from(base[i]) + u32::from(value)) + effort) * u32::from(level) / 100;
+            stat as u16 + if i == 0 { u16::from(level) + 10 } else { 5 }
+        })
+    }
 }
 
 const LEVEL_CAP: u8 = 100;
@@ -65,13 +103,19 @@ fn threshold(level: u8) -> u32 {
 }
 
 fn stats(base: [u8; 5], level: u8) -> [u16; 5] {
-    let level = u16::from(level);
-    let mut stats = base.map(|n| (u16::from(n) * 2 + 16) * level / 100 + 5);
-    stats[0] += level + 5;
-    stats
+    // HP is derived from the low bits of the other four values. A single
+    // odd high nibble yields 8 HP points, including after a box round trip.
+    Training::default().stats(base, level)
 }
 
 impl Member {
+    pub fn display_name(&self, c: &impl Catalog) -> String {
+        if self.nickname.is_empty() {
+            c.name(self.species)
+        } else {
+            self.nickname.clone()
+        }
+    }
     pub fn new(c: &impl Catalog, species: u8, level: u8) -> Self {
         if species == 0 {
             return Self::default();
@@ -102,9 +146,15 @@ impl Member {
     pub fn heal(&mut self, c: &impl Catalog) {
         self.hp = self.stats[0];
         self.status = 0;
-        self.pp = self
-            .moves
-            .map(|id| if id == 0 { 0 } else { c.skill(id).pp });
+        self.pp = std::array::from_fn(|i| {
+            let id = self.moves[i];
+            if id == 0 {
+                return 0;
+            }
+            let base = c.skill(id).pp;
+            base.saturating_add((base / 5).min(7) * self.boosts[i].min(3))
+                .min(63)
+        });
     }
 
     /// Structural check; fainted members and empty skill sets are legal.
@@ -112,6 +162,10 @@ impl Member {
         self.species != 0
             && (1..=LEVEL_CAP).contains(&self.level)
             && self.hp <= self.stats[0]
+            && self.origin_slot.is_none_or(|v| v < 246)
+            && self.nickname.len() <= 40
+            && !self.nickname.chars().any(char::is_control)
+            && self.boosts.iter().all(|&v| v <= 3)
             && !self.stats.contains(&0)
             && matches!(self.status, 0..=8 | 16 | 32 | 64)
     }
@@ -128,8 +182,10 @@ impl Member {
             // Forget the oldest skill. Remaining PP moves with its skill.
             self.moves.rotate_left(1);
             self.pp.rotate_left(1);
+            self.boosts.rotate_left(1);
             3
         });
+        self.boosts[slot] = 0;
         self.moves[slot] = id;
         self.pp[slot] = pp;
         true
@@ -165,7 +221,10 @@ impl Member {
                 }
             }
             let old_max = self.stats[0];
-            self.stats = stats(info.stats, self.level);
+            self.stats = match &self.training {
+                Some(t) => t.stats(info.stats, self.level),
+                None => stats(info.stats, self.level),
+            };
             if self.hp > 0 {
                 let missing = old_max.saturating_sub(self.hp);
                 self.hp = self.stats[0].saturating_sub(missing).max(1);
@@ -317,8 +376,7 @@ impl Battle {
                     _ => 3,
                 };
                 let rate = u32::from(c.species(foe.species).capture);
-                let chance =
-                    u64::from(rate * vitality * status) * u64::from(bonus) / u64::from(6 * max);
+                let chance = u64::from(rate * vitality * status) * u64::from(bonus) / u64::from(6 * max);
                 if bonus == 255 || u64::from(self.roll(255)) < chance {
                     let caught = self.foes.remove(0);
                     log.push(format!("Caught {}!", c.name(caught.species)));
@@ -382,12 +440,7 @@ impl Battle {
         self.replace(c, party, log)
     }
 
-    fn replace(
-        &mut self,
-        c: &impl Catalog,
-        party: &mut [Member],
-        mut log: Vec<String>,
-    ) -> ResultLog {
+    fn replace(&mut self, c: &impl Catalog, party: &mut [Member], mut log: Vec<String>) -> ResultLog {
         if self.foes[0].hp == 0 {
             self.foes.retain(|foe| foe.hp > 0);
             if let Some(foe) = self.foes.first() {

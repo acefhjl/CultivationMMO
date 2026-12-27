@@ -166,12 +166,10 @@ extension Session {
     func readBattery(_ bytes: Data) -> Bool {
         bytes.withUnsafeBytes { retold_import_battery(handle, $0.bindMemory(to: UInt8.self).baseAddress, bytes.count) == 1 }
     }
-    func patchBattery(_ bytes: Data) -> Data? {
+    func exportBattery() -> Data? {
         var copy = Data(count: 32768)
-        let ok = bytes.withUnsafeBytes { src in
-            copy.withUnsafeMutableBytes { dst in
-                retold_patch_battery(handle, src.bindMemory(to: UInt8.self).baseAddress, src.count, dst.bindMemory(to: UInt8.self).baseAddress, dst.count) == 1
-            }
+        let ok = copy.withUnsafeMutableBytes { dst in
+            retold_export_battery(handle, dst.bindMemory(to: UInt8.self).baseAddress, dst.count) == 1
         }
         return ok ? copy : nil
     }

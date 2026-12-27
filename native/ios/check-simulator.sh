@@ -14,6 +14,14 @@ rustup target add aarch64-apple-ios-sim
 cargo build --locked --target aarch64-apple-ios-sim --features simulator-fixture --release -p retold-ffi
 mkdir -p build/lib build/pictures
 cp ../../target/aarch64-apple-ios-sim/release/libretold_ffi.a build/lib/
+# Expose only the test app's Documents folder to the real Files provider.
+# No debug files or document-sharing settings in the signed device product.
+python3 - <<'PYDOCS'
+from pathlib import Path
+p=Path('project.yml')
+s=p.read_text().replace('        LSRequiresIPhoneOS: true','        LSRequiresIPhoneOS: true\n        UIFileSharingEnabled: true\n        LSSupportsOpeningDocumentsInPlace: true')
+p.write_text(s)
+PYDOCS
 xcodegen generate
 phone=$(cat build/device)
 xcodebuild -project Retold.xcodeproj -scheme Retold -configuration Debug -destination "platform=iOS Simulator,id=$phone" -sdk iphonesimulator -derivedDataPath build/Sim CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- build-for-testing 2>&1 | tee build/compile.log | grep -Ei 'error:|failed|succeeded|warning:'

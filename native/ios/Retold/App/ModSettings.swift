@@ -4,7 +4,7 @@ import SwiftUI
 struct ModSettings: View {
     @AppStorage("customPack") private var pack = Data()
     @AppStorage("packOn") private var packOn = false
-    @State private var importing = false
+    @State private var request = 0
     @State private var invalid = false
     private let lake = Data(##"{"version":1,"name":"Lake","palette":["#effeed","#83eacc","#327cab","#052849"],"voxel":true,"zoom":125,"tilt":38}"##.utf8)
     struct Info: Decodable { let name: String }
@@ -14,20 +14,17 @@ struct ModSettings: View {
                 Toggle(info.name, isOn: $packOn)
             }
             Button("Use Lake preset") { apply(lake) }
-            Button("Import JSON mod") { importing = true }
+            Button("Import JSON mod") { request += 1 }
         } header: { Text("Mods") } footer: {
             Text("One active mod can override the palette, camera, skin and rules. Switch it off to return to your own settings.")
         }
-        .sheet(isPresented: $importing) {
-            SavePicker { result in
-                importing = false
-                switch result {
-                case .success(let data?): apply(data)
-                case .success(nil): break
-                case .failure: invalid = true
-                }
+        .background(SavePicker(request: request, limit: 8192) { result in
+            switch result {
+            case .success(let data?): apply(data)
+            case .success(nil): break
+            case .failure: invalid = true
             }
-        }
+        })
         .alert("Unsupported mod", isPresented: $invalid) { Button("OK") {} } message: {
             Text("Choose a Retold version 1 JSON mod up to 8 KB. Your settings are unchanged.")
         }

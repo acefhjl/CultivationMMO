@@ -34,7 +34,7 @@ jobs:
   ipa:
     needs: checks
     runs-on: macos-latest
-    timeout-minutes: 34
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -100,8 +100,8 @@ jobs:
       - name: Wait for simulator data migration to finish
         timeout-minutes: 9
         run: bash native/ios/check-simulator.sh warm
-      - name: Run menu, settings, storage and persistence checks
-        timeout-minutes: 10
+      - name: Exercise touch controls, save files, menus, battles and settings
+        timeout-minutes: 14
         run: bash native/ios/check-simulator.sh test
       - uses: actions/upload-artifact@v4
         if: always()

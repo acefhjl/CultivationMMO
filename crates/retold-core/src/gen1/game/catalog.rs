@@ -47,6 +47,15 @@ impl Book<'_> {
     fn addr(self, bank: u8, rb: u16, y: u16) -> P {
         P::new(bank, if self.yellow() { y } else { rb })
     }
+    pub fn raw_name(self, id: u8) -> Vec<u8> {
+        let p = if self.yellow() {
+            P::new(0x3a, 0x4000)
+        } else {
+            P::new(7, 0x421e)
+        };
+        self.rom
+            .until(p.offset(u16::from(id.saturating_sub(1)) * 10), 0x50, 10)
+    }
     pub fn index(self, dex: u8) -> Option<u8> {
         let p = self.addr(0x10, 0x5024, 0x50b1);
         (1..=190u8).find(|&i| self.rom.byte(p.offset(i as u16 - 1)) == dex && dex > 0)
@@ -327,12 +336,7 @@ impl Catalog for Book<'_> {
         100
     }
     fn name(&self, id: u8) -> String {
-        let p = if self.yellow() {
-            P::new(0x3a, 0x4000)
-        } else {
-            P::new(7, 0x421e)
-        };
-        let label = readable(&self.rom.bytes(p.offset(u16::from(id.saturating_sub(1)) * 10), 10));
+        let label = readable(&self.raw_name(id));
         if label.is_empty() {
             format!("No. {}", self.dex(id))
         } else {

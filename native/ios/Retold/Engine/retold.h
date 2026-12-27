@@ -44,8 +44,9 @@ uint8_t retold_sound(RetoldSession *);
 uint32_t retold_area(RetoldSession *);
 int32_t retold_mod(RetoldSession *, const uint8_t *, size_t);
 int32_t retold_import_battery(RetoldSession *, const uint8_t *, size_t);
-int32_t retold_patch_battery(RetoldSession *, const uint8_t *, size_t, uint8_t *, size_t);
+int32_t retold_export_battery(RetoldSession *, uint8_t *, size_t);
 #ifdef __APPLE__
 RetoldSession *retold_fixture(uint8_t id);
+int32_t retold_sample_save(uint8_t *, size_t);
 #endif
 #endif
