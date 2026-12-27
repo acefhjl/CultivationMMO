@@ -11,12 +11,69 @@ final class PlaySurface: UIView {
         didSet { viewTiles = (0, 0) }
     }
     var game: Game?
+    var onPanel: ((PlayPanel?) -> Void)?
+    private var revision: UInt32?
+    private var history: [Data] = []
+    private var historyTick = 0
+    private let sound = PlayAudio()
+    private var pendingTouches: Pad = []
+    private var inBattle = false
+
+    func select(_ row: Int) {
+        session?.select(row)
+        updatePanel()
+        draw()
+    }
+
+    func edit(_ player: String, _ rival: String, _ cash: UInt32) -> Bool {
+        guard let session, session.edit(player, rival: rival, cash: cash) else { return false }
+        history.removeAll()
+        saveNow()
+        updatePanel()
+        draw()
+        return true
+    }
+
+    func updatePanel() {
+        guard let session, let game else { return }
+        let request = session.request()
+        if request != 0 {
+            var ok = false
+            switch request {
+            case 1: ok = Cartridges.shared.writeManual(game, session.save())
+            case 2:
+                if let slot = Cartridges.shared.manual(game), session.load(slot) {
+                    history.removeAll()
+                    ok = true
+                }
+            case 3:
+                if !history.isEmpty {
+                    let index = max(0, history.count - 10)
+                    if session.load(history[index]) {
+                        history.removeSubrange(index...)
+                        ok = true
+                    }
+                }
+            default: break
+            }
+            session.report(request, ok: ok)
+            if ok { saveNow() }
+        }
+        if revision != session.revision, let snapshot = session.panel() {
+            revision = session.revision
+            inBattle = snapshot.foe != nil
+            let overlay = snapshot.mode != "Field" || !snapshot.log.isEmpty
+            if overlay { controls.releaseAll(); pendingTouches = [] }
+            onPanel?(overlay ? snapshot : nil)
+        }
+        if running { sound.update(area: inBattle ? 256 : session.area, effect: session.sound()) }
+    }
 
     /// Runs the game when true.
     var running = false {
         didSet {
             link?.isPaused = !running
-            if !running { controls.releaseAll() }
+            if !running { controls.releaseAll(); pendingTouches = []; sound.stop() }
             last = 0
         }
     }
@@ -36,7 +93,11 @@ final class PlaySurface: UIView {
         screen.isUserInteractionEnabled = false
         addSubview(screen)
         addSubview(controls)
-        controls.onChange = { [weak self] pad in self?.touchPad = pad }
+        controls.onChange = { [weak self] pad in
+            guard let self else { return }
+            self.pendingTouches.formUnion(pad.subtracting(self.touchPad))
+            self.touchPad = pad
+        }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(controllersChanged), name: .GCControllerDidConnect, object: nil)
         center.addObserver(self, selector: #selector(controllersChanged), name: .GCControllerDidDisconnect, object: nil)
@@ -69,6 +130,7 @@ final class PlaySurface: UIView {
     /// Picks up changed settings: look, screen size, controls.
     func applySettings() {
         let s = Settings.shared
+        sound.configure(s)
         if let session { s.apply(to: session) }
         screen.layer.magnificationFilter = s.smoothPixels ? .linear : .nearest
         controls.sizeScale = CGFloat(s.controlsSize)
@@ -167,14 +229,23 @@ final class PlaySurface: UIView {
         last = now
         let frame = 1.0 / 60
         var steps = 0
-        let buttons = touchPad.union(controllerPad()).rawValue
+        let buttons = touchPad.union(controllerPad())
         while carry >= frame && steps < 4 {
-            session.step(buttons: buttons)
+            session.step(buttons: buttons.union(pendingTouches).rawValue)
+            pendingTouches = []
+            if session.active {
+                historyTick += 1
+                if historyTick >= 30 {
+                    historyTick = 0
+                    history.append(session.save())
+                    if history.count > 60 { history.removeFirst() }
+                }
+            }
             carry -= frame
             steps += 1
         }
         if carry > frame { carry = 0 }
-        if steps > 0 { draw() }
+        if steps > 0 { updatePanel(); draw() }
         if now - lastSave > 10 {
             lastSave = now
             saveNow()
@@ -191,7 +262,7 @@ final class PlaySurface: UIView {
 
     /// Remembers where you are, so the game opens there next time.
     @objc func saveNow() {
-        guard let session, let game else { return }
+        guard let session, session.active, let game else { return }
         Cartridges.shared.saveResume(game, session.save())
     }
 }

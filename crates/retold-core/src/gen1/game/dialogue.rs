@@ -113,7 +113,7 @@ fn opening(id: GameId, script: FarPtr) -> Option<FarPtr> {
 }
 
 impl Game {
-    fn intro(&self) -> &'static Intro {
+    pub(super) fn intro(&self) -> &'static Intro {
         if self.id == GameId::Yellow {
             &messages::Y
         } else {
@@ -121,7 +121,7 @@ impl Game {
         }
     }
 
-    fn names(&self) -> Names<'_> {
+    pub(super) fn names(&self) -> Names<'_> {
         Names {
             player: &self.player_name,
             rival: &self.rival_name,
@@ -286,6 +286,7 @@ impl Game {
                     return;
                 }
                 self.progress = Progress::Partner(dex);
+                self.starter(dex);
                 self.update_lab();
                 let mut received = if self.id == GameId::Yellow {
                     Conversation::default()
@@ -322,6 +323,7 @@ impl Game {
             return;
         }
         self.ow.last_map = self.lay.pallet_town;
+        self.trail = None;
         self.ow.player.facing = Dir::Up;
         self.progress = Progress::Choosing;
         self.update_lab();

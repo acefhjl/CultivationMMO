@@ -9,3 +9,8 @@ publish.workspace = true
 sha1_smol = "1"
 miniz_oxide = "0.9"
 serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+adler2 = "2.0.1"
+
+[features]
+simulator-fixture = []

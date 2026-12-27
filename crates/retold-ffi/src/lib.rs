@@ -145,3 +145,54 @@ pub extern "C" fn retold_save(s: *mut RetoldSession, out: *mut u8, cap: usize) -
 pub extern "C" fn retold_load(s: *mut RetoldSession, data: *const u8, len: usize) -> i32 {
     with(s, 0, |s| s.session.load(bytes(data, len)) as i32)
 }
+
+fn play<T>(s: *mut RetoldSession, default:T, f:impl FnOnce(&mut retold_core::gen1::game::Game)->T)->T{
+    with(s,default,|s|match &mut s.session{Session::Gen1(g)=>f(g)})
+}
+
+#[no_mangle]
+pub extern "C" fn retold_title(s:*mut RetoldSession,loaded:i32){play(s,(),|g|g.show_title(loaded!=0));}
+#[no_mangle]
+pub extern "C" fn retold_active(s:*mut RetoldSession)->i32{play(s,0,|g|g.playing() as i32)}
+#[no_mangle]
+pub extern "C" fn retold_panel_revision(s:*mut RetoldSession)->u32{play(s,0,|g|g.ui_revision())}
+#[no_mangle]
+pub extern "C" fn retold_panel(s:*mut RetoldSession,out:*mut u8,cap:usize)->usize{
+    play(s,0,|g|{
+        let bytes=g.ui_json();
+        if !out.is_null() && bytes.len()<=cap {
+            // SAFETY: the caller allocated cap bytes before asking for the snapshot.
+            unsafe {std::ptr::copy_nonoverlapping(bytes.as_ptr(),out,bytes.len())};
+        }
+        bytes.len()
+    })
+}
+#[no_mangle]
+pub extern "C" fn retold_select(s:*mut RetoldSession,index:i32){play(s,(),|g|if index<0{g.back()}else{g.choose(index as usize)});}
+#[no_mangle]
+pub extern "C" fn retold_profile(s:*mut RetoldSession,name:*const u8,n:usize,rival:*const u8,r:usize,cash:u32)->i32{
+    play(s,0,|g|{
+        if n>7||r>7{return 0;}
+        let (Ok(name),Ok(rival))=(std::str::from_utf8(bytes(name,n)),std::str::from_utf8(bytes(rival,r)))else{return 0;};
+        g.profile(name,rival,cash) as i32
+    })
+}
+#[no_mangle]
+pub extern "C" fn retold_io(s:*mut RetoldSession)->u8{play(s,0,|g|g.request())}
+#[no_mangle]
+pub extern "C" fn retold_io_result(s:*mut RetoldSession,kind:u8,success:i32){play(s,(),|g|g.io_result(kind,success!=0));}
+#[no_mangle]
+pub extern "C" fn retold_sound(s:*mut RetoldSession)->u8{play(s,0,|g|g.sound())}
+#[no_mangle]
+pub extern "C" fn retold_area(s:*mut RetoldSession)->u32{play(s,0,|g|g.map_id() as u32)}
+
+// This symbol is never linked into a device build. No change to cartridge detection.
+#[cfg(feature="simulator-fixture")]
+#[no_mangle]
+pub extern "C" fn retold_fixture(id:u8)->*mut RetoldSession {
+    catch_unwind(||{
+        let game=retold_core::gen1::game::fixture::demo(id);
+        let session=Session::Gen1(Box::new(game));
+        Box::into_raw(Box::new(RetoldSession{session,pixels:Vec::new()}))
+    }).unwrap_or(std::ptr::null_mut())
+}

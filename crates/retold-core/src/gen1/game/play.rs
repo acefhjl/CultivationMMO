@@ -1,0 +1,311 @@
+//! Field actions and turn-based encounters. The scene and party always share
+//! one state, including when a checkpoint is taken in the middle of a fight.
+use super::{catalog::Book, data, journey, ui::Page, Dir, Game, GameId};
+use crate::battle::{Action, Battle, Member, Outcome};
+use crate::gen1::world::{Npc, Step};
+
+impl Game {
+    pub(super) fn companion(&self) -> Option<Npc> {
+        if self.id != GameId::Yellow
+            || !self.options.companion
+            || !self.progress.has_partner()
+            || !self
+                .journey
+                .party
+                .iter()
+                .any(|m| self.book().dex(m.species) == 25 && m.hp > 0)
+        {
+            return None;
+        }
+        let (x, y) = self.trail?;
+        if !self.ow.map.inside(x, y) || self.ow.npcs.iter().any(|n| (n.x, n.y) == (x, y)) {
+            return None;
+        }
+        let p = &self.ow.player;
+        let (dx, dy) = (p.x - x, p.y - y);
+        let distance = dx.abs() + dy.abs();
+        if !(1..=2).contains(&distance) {
+            return None;
+        }
+        let mut buddy = Npc::from_object(&data::ObjectEvent {
+            index: 0,
+            x: 0,
+            y: 0,
+            sprite: 255,
+            movement: data::STAY,
+            range: 0,
+            text: 0,
+            kind: data::ObjectKind::Person,
+        });
+        buddy.x = x;
+        buddy.y = y;
+        buddy.facing = if dx < 0 {
+            Dir::Left
+        } else if dx > 0 {
+            Dir::Right
+        } else if dy > 0 {
+            Dir::Down
+        } else {
+            Dir::Up
+        };
+        if let Some(s) = p.step {
+            let total = 16 * distance as u16;
+            buddy.step = Some(Step {
+                dir: buddy.facing,
+                done: s.done * total / s.total,
+                total,
+                jump: false,
+            });
+            buddy.walked = p.walked / 2;
+        }
+        Some(buddy)
+    }
+    pub(super) fn field_action(&mut self, dir: Dir) -> bool {
+        let (dx, dy) = dir.delta();
+        let pos = (self.ow.player.x + dx, self.ow.player.y + dy);
+        if self.book().is_pc(self.map_name(), pos.0, pos.1) {
+            self.ui.goto(Page::Storage);
+            return true;
+        }
+        if self.companion().is_some_and(|n| (n.x, n.y) == pos) {
+            self.ow.player.facing = dir;
+            self.ui.sound = 4;
+            self.ui.notice(match self.journey.bond {
+                0..=60 => "Your partner looks tired. Try a rest.",
+                61..=140 => "Your partner is curious about the path ahead.",
+                141..=199 => "Your partner bounds over to greet you!",
+                _ => "Your partner is beaming with joy!",
+            });
+            return true;
+        }
+        false
+    }
+    pub(super) fn stepped(&mut self, before: (u8, i32, i32), can_encounter: bool) {
+        self.journey.steps = self.journey.steps.saturating_add(1);
+        if self.journey.steps % 128 == 0 {
+            self.journey.bond = self.journey.bond.saturating_add(1);
+        }
+        if before.0 == self.map_id() {
+            self.trail = Some((before.1, before.2));
+        }
+        let p = &self.ow.player;
+        if !can_encounter || self.journey.party.is_empty() {
+            return;
+        }
+        let tile = self.ow.map.step_tile(p.x, p.y);
+        let ts = self.ow.map.header.tileset;
+        let grass = self.ow.map.tileset.grass;
+        if !(ts == self.lay.cavern || ts == self.lay.cemetery || (grass != 255 && tile == grass)) {
+            return;
+        }
+        let r = self.journey.random();
+        if let Some(m) = self.book().wild(
+            self.map_id(),
+            (r >> 24) as u8,
+            (r >> 16) as u8,
+            self.options.encounter_rate,
+        ) {
+            self.engage(vec![m], None);
+        }
+    }
+    pub(super) fn interaction(&mut self, text: u8, npc: Option<usize>) {
+        let c = Book {
+            rom: &self.rom,
+            id: self.id,
+        };
+        let map = self.map_id();
+        self.ui.sound = 1;
+        if let Some(i) = npc {
+            let n = &self.ow.npcs[i];
+            let key = (map, n.index);
+            match n.kind {
+                data::ObjectKind::Item(item) => {
+                    if journey::add(&mut self.journey.bag, item, 20) {
+                        self.journey.picked.insert(key);
+                        self.ow.npcs.remove(i);
+                        self.ui.sound = 4;
+                        self.ui.notice(&format!("Picked up {}.", c.item(item)));
+                    } else {
+                        self.ui.notice("Make room in your bag first.");
+                    }
+                    return;
+                }
+                data::ObjectKind::Trainer { class, number }
+                    if self.progress.has_partner() && !self.journey.beaten.contains(&key) =>
+                {
+                    let foes = if class > 200 {
+                        c.team(class, number)
+                    } else {
+                        vec![Member::new(&c, class, number)]
+                    };
+                    if !foes.is_empty() && foes.iter().all(Member::valid) && !self.journey.party.is_empty()
+                    {
+                        self.engage(foes, (class > 200).then_some(key));
+                        return;
+                    }
+                }
+                _ => {}
+            }
+            if let Some(p) = data::text_pointer(&self.rom, &self.ow.map.header, text) {
+                let stock = c.stock(p);
+                if !stock.is_empty() {
+                    self.ui.stock = stock;
+                    self.ui.goto(Page::Shop);
+                    return;
+                }
+                let clinic =
+                    self.map_name().ends_with("_POKECENTER") || self.map_name() == "INDIGO_PLATEAU_LOBBY";
+                if clinic && (n.index == 1 || self.rom.byte(p) == 0xff) && !self.journey.party.is_empty() {
+                    self.ui.goto(Page::Heal);
+                    return;
+                }
+                if p == self.intro().mom && !self.journey.party.is_empty() {
+                    self.journey.heal(&c);
+                }
+            }
+        }
+        self.open_text(text);
+    }
+    pub(super) fn engage(&mut self, foes: Vec<Member>, trainer: Option<(u8, u8)>) {
+        if foes.is_empty() {
+            return;
+        }
+        let Some(lead) = self.journey.party.iter().position(|m| m.hp > 0) else {
+            return;
+        };
+        self.journey.party.swap(0, lead);
+        self.ow.player.step = None;
+        let seed = self.journey.random();
+        let dex = self.book().dex(foes[0].species);
+        self.journey.seen.insert(dex);
+        self.journey.battle = Some(Battle::new(foes, trainer.is_some(), seed));
+        self.journey.opponent = trainer;
+        self.ui.goto(Page::Battle);
+        self.ui.sound = 3;
+    }
+    pub(super) fn turn(&mut self, action: Action) {
+        let c = Book {
+            rom: &self.rom,
+            id: self.id,
+        };
+        let j = &mut self.journey;
+        let Some(b) = j.battle.as_mut() else {
+            return;
+        };
+        let (out, mut log) = b.turn(&c, &mut j.party, action);
+        if let Some(m) = b.foes.first() {
+            j.seen.insert(c.dex(m.species));
+        }
+        for m in &j.party {
+            let d = c.dex(m.species);
+            j.seen.insert(d);
+            j.owned.insert(d);
+        }
+        self.ui.sound = 3;
+        if matches!(out, Outcome::Continue | Outcome::Invalid) {
+            self.ui.goto(Page::Battle);
+        } else {
+            let opponent = j.opponent.take();
+            j.battle = None;
+            self.ui.goto(Page::Field);
+            match out {
+                Outcome::Won => {
+                    j.bond = j.bond.saturating_add(3);
+                    self.ui.sound = 4;
+                    if let Some(key) = opponent {
+                        j.beaten.insert(key);
+                        let reward = 25 * u32::from(j.party[0].level);
+                        j.cash = (j.cash + reward).min(999999);
+                        log.push(format!("Earned {reward}."));
+                    }
+                }
+                Outcome::Caught(m) => {
+                    if j.party.len() == 6 {
+                        log.push("Sent to storage.".into());
+                    }
+                    j.register(&c, m);
+                    self.ui.sound = 4;
+                }
+                Outcome::Lost => {
+                    j.bond = j.bond.saturating_sub(15);
+                    j.heal(&c);
+                    if !self.options.modern {
+                        j.cash /= 2;
+                    }
+                    if self
+                        .ow
+                        .enter_map(&self.rom, self.lay, self.lay.reds_house_2f, 3, 6)
+                    {
+                        self.ow.last_map = self.lay.pallet_town;
+                        self.trail = None;
+                        self.load_sprites();
+                    }
+                    log.push("Recovered at home.".into());
+                }
+                _ => {}
+            }
+        }
+        self.ui.log = log;
+    }
+    pub(super) fn use_item(&mut self, slot: usize, target: usize) {
+        let j = &mut self.journey;
+        let Some(&(id, _)) = j.bag.get(slot) else {
+            return;
+        };
+        if (1..=4).contains(&id) {
+            if !j.battle.as_ref().is_some_and(|b| !b.trainer) {
+                self.ui.notice("Only for wild encounters.");
+                return;
+            }
+            if j.party.len() == 6 && j.boxed.len() >= 240 {
+                self.ui.notice("Storage is full.");
+                return;
+            }
+            journey::take(&mut j.bag, slot);
+            self.turn(Action::Capture([0, 255, 3, 2, 1][id as usize]));
+            return;
+        }
+        let Some(m) = j.party.get_mut(target) else {
+            self.ui.notice("Your party is empty.");
+            return;
+        };
+        let old = (m.hp, m.status);
+        let heal = match id {
+            20 => 20,
+            19 => 50,
+            18 => 200,
+            16 | 17 => 999,
+            0x3c => 50,
+            0x3d => 60,
+            0x3e => 80,
+            _ => 0,
+        };
+        if m.hp > 0 {
+            m.hp = m.hp.saturating_add(heal).min(m.stats[0]);
+            if matches!(
+                (id, m.status),
+                (11, 8) | (12, 16) | (13, 32) | (14, 1..=7) | (15, 64) | (16 | 52, _)
+            ) {
+                m.status = 0;
+            }
+        } else if matches!(id, 53 | 54) {
+            m.hp = if id == 53 {
+                (m.stats[0] / 2).max(1)
+            } else {
+                m.stats[0]
+            };
+            m.status = 0;
+        }
+        if old == (m.hp, m.status) {
+            self.ui.notice("No effect. Item kept.");
+            return;
+        }
+        journey::take(&mut j.bag, slot);
+        if j.battle.is_some() {
+            self.turn(Action::Item);
+        } else {
+            self.ui.goto(Page::Bag);
+            self.ui.notice("Item used.");
+        }
+    }
+}

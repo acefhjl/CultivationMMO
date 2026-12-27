@@ -22,7 +22,8 @@ targets:
   Retold:
     type: application
     platform: iOS
-    scheme: {}
+    scheme:
+      testTargets: [RetoldUITests]
     sources:
       - path: Retold
       - path: Assets.xcassets
@@ -58,3 +59,17 @@ targets:
         LIBRARY_SEARCH_PATHS: "$(PROJECT_DIR)/build/lib"
         OTHER_LDFLAGS: "-lretold_ffi"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  RetoldUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [RetoldUITests]
+    dependencies:
+      - target: Retold
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.retold.app.ui-tests
+        TEST_TARGET_NAME: Retold
+        CODE_SIGNING_ALLOWED: YES
+        CODE_SIGNING_REQUIRED: YES
+        CODE_SIGN_IDENTITY: "-"

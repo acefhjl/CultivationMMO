@@ -22,9 +22,6 @@ struct LibraryView: View {
                         .buttonStyle(.plain)
                         .contextMenu {
                             if carts.installed.contains(game) {
-                                Button("Start over from the beginning", systemImage: "arrow.counterclockwise") {
-                                    carts.forgetResume(game)
-                                }
                                 Button("Remove cartridge", systemImage: "trash", role: .destructive) {
                                     removing = game
                                 }
@@ -45,6 +42,7 @@ struct LibraryView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                        .accessibilityLabel("Settings")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { pickerRequest += 1 } label: { Image(systemName: "plus") }

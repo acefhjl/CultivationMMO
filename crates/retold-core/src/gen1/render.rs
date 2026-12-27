@@ -6,6 +6,45 @@ use super::world::Overworld;
 use super::data::{Dir, SpriteFrame};
 use crate::gfx::{Frame, Palette, Tile};
 
+mod projected;
+#[cfg(test)]
+mod tests;
+
+/// The angle is measured from directly overhead. Zoom applies to the scene, not the UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Camera {
+    pub voxel: bool,
+    /// Degrees away from top-down, 0..=60.
+    pub tilt: u8,
+    /// Magnification in percent, 75..=200.
+    pub zoom: u16,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self { voxel: false, tilt: 35, zoom: 100 }
+    }
+}
+
+/// Draw just the world, leaving text boxes and menus at their native resolution.
+pub fn draw_scene(
+    frame: &mut Frame,
+    ow: &Overworld,
+    art: &Art,
+    pal: &Palette,
+    view_w: usize,
+    view_h: usize,
+    camera: Camera,
+) {
+    let tilt = if camera.voxel { camera.tilt.min(60) } else { 0 };
+    let zoom = camera.zoom.clamp(75, 200);
+    if tilt == 0 && zoom == 100 {
+        draw_overworld(frame, ow, art, pal, view_w, view_h);
+    } else {
+        projected::draw(frame, ow, art, pal, player_tile(view_w, view_h), tilt, zoom);
+    }
+}
+
 /// Pictures the renderer needs that aren't part of a map.
 pub struct Art<'a> {
     pub sprite: &'a dyn Fn(u8) -> Option<&'a [SpriteFrame]>,
@@ -73,17 +112,7 @@ pub fn draw_overworld(frame: &mut Frame, ow: &Overworld, art: &Art, pal: &Palett
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_person(
-    frame: &mut Frame,
-    frames: &[SpriteFrame],
-    facing: Dir,
-    anim: u8,
-    x: i32,
-    y: i32,
-    pal: &Palette,
-    grass_mask: &[bool],
-) {
+fn sprite_frame(frames: &[SpriteFrame], facing: Dir, anim: u8) -> Option<(&SpriteFrame, bool)> {
     let (index, flip) = if frames.len() < 6 {
         (0, false)
     } else {
@@ -95,17 +124,31 @@ fn draw_person(
             Dir::Right => (if walking { 5 } else { 2 }, true),
         }
     };
-    let Some(f) = frames.get(index) else { return };
-    // Sprite colours go through the original's object palette: 0 is see-through,
-    // 1 shows as the lightest shade, 2 as light, 3 as darkest.
-    let obj = |c: u8| -> Option<u32> {
-        match c {
-            0 => None,
-            1 => Some(pal[0]),
-            2 => Some(pal[1]),
-            _ => Some(pal[3]),
-        }
-    };
+    Some((frames.get(index)?, flip))
+}
+
+// Object palette: transparent, lightest, light, darkest.
+fn object_color(pal: &Palette, c: u8) -> Option<u32> {
+    match c {
+        0 => None,
+        1 => Some(pal[0]),
+        2 => Some(pal[1]),
+        _ => Some(pal[3]),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_person(
+    frame: &mut Frame,
+    frames: &[SpriteFrame],
+    facing: Dir,
+    anim: u8,
+    x: i32,
+    y: i32,
+    pal: &Palette,
+    grass_mask: &[bool],
+) {
+    let Some((f, flip)) = sprite_frame(frames, facing, anim) else { return };
     let quads = [(0, 0, 0), (1, 8, 0), (2, 0, 8), (3, 8, 8)];
     for (i, qx, qy) in quads {
         let qx = if flip { 8 - qx } else { qx };
@@ -127,7 +170,7 @@ fn draw_person(
                 if bottom && grass_mask[idx] {
                     continue;
                 }
-                if let Some(c) = obj(tile[(row * 8 + src) as usize]) {
+                if let Some(c) = object_color(pal, tile[(row * 8 + src) as usize]) {
                     frame.pixels[idx] = c;
                 }
             }

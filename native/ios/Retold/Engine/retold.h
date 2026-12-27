@@ -32,4 +32,17 @@ int32_t retold_load(RetoldSession *s, const uint8_t *data, size_t len);
 #define RETOLD_OPT_COLORS 6
 #define RETOLD_OPT_FADES 7
 
+void retold_title(RetoldSession *, int32_t);
+int32_t retold_active(RetoldSession *);
+uint32_t retold_panel_revision(RetoldSession *);
+size_t retold_panel(RetoldSession *, uint8_t *, size_t);
+void retold_select(RetoldSession *, int32_t);
+int32_t retold_profile(RetoldSession *, const uint8_t *, size_t, const uint8_t *, size_t, uint32_t);
+uint8_t retold_io(RetoldSession *);
+void retold_io_result(RetoldSession *, uint8_t, int32_t);
+uint8_t retold_sound(RetoldSession *);
+uint32_t retold_area(RetoldSession *);
+#ifdef __APPLE__
+RetoldSession *retold_fixture(uint8_t id);
+#endif
 #endif

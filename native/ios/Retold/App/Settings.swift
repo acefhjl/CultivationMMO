@@ -16,6 +16,17 @@ final class Settings: ObservableObject {
     @AppStorage("fillScreen") var fillScreen = true
     @AppStorage("smoothPixels") var smoothPixels = false
     @AppStorage("fades") var fades = true
+    @AppStorage("terrain") var terrain = false
+    @AppStorage("tilt") var tilt = 35.0
+    @AppStorage("zoom") var zoom = 100.0
+    @AppStorage("follower") var follower = true
+    @AppStorage("skin") var skin = 0
+    @AppStorage("encounters") var encounters = 100
+    @AppStorage("battleSpeed") var battleSpeed = 1
+    @AppStorage("gentleLoss") var gentleLoss = false
+    @AppStorage("effectsLevel") var effectsLevel = 0.55
+    @AppStorage("musicLevel") var musicLevel = 0.3
+    @AppStorage("softAudio") var softAudio = true
     // Controls
     @AppStorage("controlsSize") var controlsSize = 1.0
     @AppStorage("controlsOpacity") var controlsOpacity = 0.85
@@ -29,8 +40,17 @@ final class Settings: ObservableObject {
         s.set(RETOLD_OPT_WALK_SPEED, walkSpeed)
         s.set(RETOLD_OPT_RUN_WITH_B, runWithB ? 1 : 0)
         s.set(RETOLD_OPT_RUN_SPEED, runSpeed)
-        s.set(RETOLD_OPT_COLORS, colors)
+        s.set(RETOLD_OPT_COLORS, colors == 3 ? 0 : colors)
         s.set(RETOLD_OPT_FADES, fades ? 1 : 0)
+        s.set(8, terrain ? 1 : 0)
+        s.set(9, Int(tilt))
+        s.set(10, Int(zoom))
+        s.set(11, colors == 3 ? 1 : 0)
+        s.set(12, follower ? 1 : 0)
+        s.set(13, skin)
+        s.set(14, encounters)
+        s.set(15, battleSpeed)
+        s.set(16, gentleLoss ? 1 : 0)
     }
 }
 
@@ -38,6 +58,42 @@ struct SettingsView: View {
     @ObservedObject var settings = Settings.shared
     @Environment(\.dismiss) private var dismiss
 
+    private var camera: some View {
+        Section("Camera") {
+            Toggle("Voxel terrain", isOn: $settings.terrain)
+            if settings.terrain {
+                LabeledContent("Camera tilt", value: "\(Int(settings.tilt))°")
+                Slider(value: $settings.tilt, in: 0...60, step: 1).accessibilityLabel("Camera tilt")
+            }
+            LabeledContent("Zoom", value: "\(Int(settings.zoom))%")
+            Slider(value: $settings.zoom, in: 75...200, step: 5).accessibilityLabel("Zoom")
+            Picker("Player skin", selection: $settings.skin) {
+                Text("Original").tag(0)
+                ForEach(2...16, id: \.self) { n in Text("Sprite \(n)").tag(n) }
+            }
+            Toggle("Companion in Yellow", isOn: $settings.follower)
+        }
+    }
+    private var encounters: some View {
+        Section("Battle rules") {
+            Picker("Wild encounters", selection: $settings.encounters) {
+                Text("Off").tag(0); Text("Half").tag(50); Text("Standard").tag(100); Text("Double").tag(200)
+            }
+            Picker("Battle speed", selection: $settings.battleSpeed) {
+                Text("1×").tag(1); Text("2×").tag(2); Text("4×").tag(4)
+            }
+            Toggle("Keep funds after defeat", isOn: $settings.gentleLoss)
+        }
+    }
+    private var sound: some View {
+        Section("Sound") {
+            LabeledContent("Retold music", value: settings.musicLevel.formatted(.percent.precision(.fractionLength(0))))
+            Slider(value: $settings.musicLevel).accessibilityLabel("Retold music")
+            Toggle("Soft music filter", isOn: $settings.softAudio)
+            LabeledContent("Effects", value: settings.effectsLevel.formatted(.percent.precision(.fractionLength(0))))
+            Slider(value: $settings.effectsLevel).accessibilityLabel("Effects")
+        }
+    }
     var body: some View {
         NavigationStack {
             Form {
@@ -69,6 +125,7 @@ struct SettingsView: View {
                 Section("Look") {
                     Picker("Colours", selection: $settings.colors) {
                         Text("Super Game Boy").tag(0)
+                        Text("Game Boy Color · Yellow").tag(3)
                         Text("Classic green").tag(1)
                         Text("Grey").tag(2)
                     }
@@ -82,6 +139,9 @@ struct SettingsView: View {
                     }
                     Toggle("Fade through doors", isOn: $settings.fades)
                 }
+                camera
+                encounters
+                sound
                 Section("Controls") {
                     VStack(alignment: .leading) {
                         Text("Button size")

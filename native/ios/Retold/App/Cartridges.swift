@@ -52,7 +52,15 @@ final class Cartridges: ObservableObject {
     func resume(_ g: Game) -> Data? { try? Data(contentsOf: resumeURL(g)) }
 
     func saveResume(_ g: Game, _ data: Data) {
+        guard !data.isEmpty else { return }
         try? data.write(to: resumeURL(g), options: .atomic)
+    }
+
+    private func manualURL(_ g: Game) -> URL { saveFolder.appendingPathComponent("\(g.rawValue).manual") }
+    func manual(_ g: Game) -> Data? { try? Data(contentsOf: manualURL(g)) }
+    func writeManual(_ g: Game, _ data: Data) -> Bool {
+        guard !data.isEmpty else { return false }
+        do { try data.write(to: manualURL(g), options: .atomic); return true } catch { return false }
     }
 
     func forgetResume(_ g: Game) {

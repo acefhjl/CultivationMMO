@@ -10,3 +10,6 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 retold-core = { path = "../retold-core" }
+
+[features]
+simulator-fixture = ["retold-core/simulator-fixture"]

@@ -5,6 +5,7 @@ struct PlayView: View {
     let game: Game
     @Environment(\.dismiss) private var dismiss
     @State private var surface = PlaySurface()
+    @State private var panel: PlayPanel?
     @State private var failed: String?
     @State private var showMenu = false
     @State private var showSettings = false
@@ -24,6 +25,9 @@ struct PlayView: View {
                 }
                 .padding(32)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let panel {
+                PanelView(panel: panel, game: game, select: surface.select, edit: surface.edit, leave: { dismiss() })
+                    .id(panel.mode)
             } else {
                 Button {
                     surface.running = false
@@ -36,6 +40,7 @@ struct PlayView: View {
                         .frame(width: 40, height: 40)
                         .background(.ultraThinMaterial, in: Circle())
                 }
+                .accessibilityLabel("Pause")
                 .padding(.trailing, 14)
                 .padding(.top, 4)
             }
@@ -46,6 +51,7 @@ struct PlayView: View {
         .onDisappear {
             surface.running = false
             surface.saveNow()
+            surface.onPanel = nil
         }
         .confirmationDialog("Paused", isPresented: $showMenu, titleVisibility: .visible) {
             Button("Keep playing") { surface.running = true }
@@ -70,17 +76,39 @@ struct PlayView: View {
 
     private func start() {
         guard surface.session == nil else { return }
-        guard let cart = Cartridges.shared.cartridge(game), let session = Session(game: game, cartridge: cart) else {
-            failed = "Couldn't start \(game.name). Try removing the cartridge and adding it again."
+        let candidate: Session?
+        var demo = false
+        #if DEBUG && targetEnvironment(simulator)
+        demo = ProcessInfo.processInfo.arguments.contains("-retoldField")
+        #endif
+        if demo {
+            #if DEBUG && targetEnvironment(simulator)
+            candidate = Session(fixture: game)
+            #else
+            candidate = nil
+            #endif
+        } else {
+            candidate = Cartridges.shared.cartridge(game).flatMap { Session(game: game, cartridge: $0) }
+        }
+        guard let session = candidate else {
+            failed = "Couldn't start \(game.name). Your save has not been changed."
             return
         }
+        var loaded = demo
         if let resume = Cartridges.shared.resume(game) {
-            session.load(resume)
+            guard session.load(resume) else {
+                failed = "Couldn't read the auto-resume. Your saves are unchanged."
+                return
+            }
+            loaded = true
         }
+        session.title(loaded: loaded)
+        surface.onPanel = { [binding = $panel] next in binding.wrappedValue = next }
         surface.game = game
         surface.session = session
         surface.applySettings()
         surface.running = true
+        surface.updatePanel()
     }
 }
 

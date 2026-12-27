@@ -1,0 +1,526 @@
+//! One menu state machine for the phone, keyboard, controller and CLI. The
+//! phone only displays the current snapshot and forwards a selected row.
+use super::{catalog::readable, journey, text, Buttons as B, Game};
+use crate::battle::{Action, Catalog, Member as Creature};
+use crate::gen1::text::TextOp;
+use serde::Serialize;
+
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(super) enum Page {
+    #[default]
+    Field,
+    Title,
+    Intro,
+    Name,
+    Start,
+    Card,
+    Party,
+    Member(usize),
+    Index,
+    Record(u8),
+    Bag,
+    Target(usize),
+    Storage,
+    Deposit,
+    Withdraw,
+    Store,
+    Retrieve,
+    Shop,
+    Buy,
+    Sell,
+    Heal,
+    Battle,
+    Skills,
+    Swap,
+    Save,
+    Load,
+    Rewind,
+    Editor,
+}
+#[derive(Default)]
+pub(super) struct Ui {
+    pub page: Page,
+    pub stock: Vec<u8>,
+    pub log: Vec<String>,
+    pub sound: u8,
+    pub cursor: usize,
+    pub rev: u32,
+    pub request: u8,
+    pub playing: bool,
+    pub loaded: bool,
+    pub pending_start: bool,
+}
+impl Ui {
+    pub fn changed(&mut self) {
+        self.rev = self.rev.wrapping_add(1);
+    }
+    pub fn goto(&mut self, page: Page) {
+        self.page = page;
+        self.cursor = 0;
+        self.log.clear();
+        self.changed();
+    }
+    pub fn notice(&mut self, message: &str) {
+        self.log = vec![message.into()];
+        self.changed();
+    }
+    pub fn reset(&mut self, battle: bool) {
+        self.goto(if battle { Page::Battle } else { Page::Field });
+        self.playing = true;
+        self.request = 0;
+        self.pending_start = false;
+    }
+}
+#[derive(Serialize, Default)]
+struct Row {
+    title: String,
+    detail: String,
+    icon: String,
+    health: Option<f32>,
+}
+#[derive(Serialize, Default)]
+struct Panel {
+    mode: String,
+    title: String,
+    subtitle: String,
+    body: String,
+    rows: Vec<Row>,
+    cursor: usize,
+    log: Vec<String>,
+    foe: Option<Row>,
+    lead: Option<Row>,
+    player: String,
+    rival: String,
+    cash: u32,
+}
+impl Panel {
+    fn row(&mut self, title: impl Into<String>, detail: impl Into<String>, icon: &str) {
+        self.rows.push(Row {
+            title: title.into(),
+            detail: detail.into(),
+            icon: icon.into(),
+            health: None,
+        });
+    }
+    fn member(c: &impl Catalog, m: &Creature) -> Row {
+        let status = match m.status {
+            1..=7 => "Sleep",
+            8 => "Poison",
+            16 => "Burn",
+            32 => "Frozen",
+            64 => "Paralysis",
+            _ if m.hp == 0 => "Fainted",
+            _ => "",
+        };
+        Row {
+            title: c.name(m.species),
+            detail: format!("Lv. {}    {} / {} HP  {}", m.level, m.hp, m.stats[0], status),
+            health: Some(f32::from(m.hp) / f32::from(m.stats[0].max(1))),
+            icon: "bolt.heart.fill".into(),
+        }
+    }
+}
+fn speech(input: Vec<TextOp>) -> String {
+    let mut chars = vec![];
+    let mut text = String::new();
+    for token in input.into_iter().chain([TextOp::Done]) {
+        match token {
+            TextOp::Char(c) => chars.push(c),
+            TextOp::Pause => {}
+            other => {
+                text.push_str(&readable(&chars));
+                chars.clear();
+                if matches!(other, TextOp::Para) {
+                    text.push_str("\n\n");
+                } else if text.ends_with('-') {
+                    text.pop();
+                } else {
+                    text.push(' ');
+                }
+            }
+        }
+    }
+    text.trim().to_owned()
+}
+use Page::*;
+impl Game {
+    pub fn show_title(&mut self, loaded: bool) {
+        self.ui.loaded = loaded;
+        self.ui.playing = false;
+        self.ui.goto(Title);
+    }
+    pub fn playing(&self) -> bool {
+        self.ui.playing
+    }
+    pub fn ui_revision(&self) -> u32 {
+        self.ui.rev
+    }
+    pub fn ui_json(&self) -> Vec<u8> {
+        serde_json::to_vec(&self.panel()).unwrap_or_default()
+    }
+    pub fn request(&mut self) -> u8 {
+        std::mem::take(&mut self.ui.request)
+    }
+    pub fn sound(&mut self) -> u8 {
+        std::mem::take(&mut self.ui.sound)
+    }
+    pub fn io_result(&mut self, kind: u8, success: bool) {
+        if !success {
+            self.ui.notice(match kind {
+                1 => "Could not write the save.",
+                2 => "No compatible manual save.",
+                _ => "No earlier checkpoint yet.",
+            });
+            return;
+        }
+        if kind == 1 {
+            self.ui.goto(Start);
+            self.ui.notice("Progress saved.");
+        }
+    }
+    pub fn profile(&mut self, player: &str, rival: &str, cash: u32) -> bool {
+        if !matches!(self.ui.page, Name | Editor)
+            || !journey::clean_name(player)
+            || !journey::clean_name(rival)
+            || cash > 999999
+        {
+            return false;
+        }
+        let starting = self.ui.page == Name;
+        if starting {
+            let Some(ow) = super::Overworld::new(
+                &self.rom,
+                self.lay,
+                self.lay.reds_house_2f,
+                3,
+                6,
+                super::Dir::Up,
+                self.lay.pallet_town,
+            ) else {
+                return false;
+            };
+            self.ow = ow;
+            self.journey = Default::default();
+            self.progress = super::Progress::Exploring;
+            self.after = super::After::Close;
+            self.textbox = None;
+            self.trail = None;
+            self.fade = None;
+            self.load_sprites();
+        } else {
+            self.journey.cash = cash;
+        }
+        self.journey.player = player.into();
+        self.journey.rival = rival.into();
+        self.player_name = text::encode(player);
+        self.rival_name = text::encode(rival);
+        self.ui.reset(false);
+        self.ui.sound = 4;
+        if starting {
+            let page = self.book().speech()[5];
+            let ops = text::decode(&self.rom, page, &self.names());
+            let tb = super::TextBox::new(ops);
+            if tb.has_words() {
+                self.textbox = Some(tb);
+            }
+        }
+        self.render();
+        true
+    }
+    fn panel(&self) -> Panel {
+        let u = &self.ui;
+        let j = &self.journey;
+        let c = self.book();
+        let mut p = Panel {
+            mode: format!("{:?}", u.page),
+            cursor: u.cursor,
+            log: u.log.clone(),
+            player: j.player.clone(),
+            rival: j.rival.clone(),
+            cash: j.cash,
+            ..Default::default()
+        };
+        if u.page == Field {
+            return p;
+        }
+        let place = self.map_name().replace('_', " ");
+        let money = format!("Funds  {}", j.cash);
+        let time = format!("{}h {:02}m", j.ticks / 216000, (j.ticks / 3600) % 60);
+        if let Some(b) = &j.battle {
+            p.foe = b.foes.first().map(|m| Panel::member(&c, m));
+            p.lead = j.party.first().map(|m| Panel::member(&c, m));
+        }
+        p.title=match u.page{
+            Field=>unreachable!(),
+            Title=>{p.subtitle=self.id.name().into();if u.loaded{p.row("Continue",format!("{}  ·  {time}",j.player),"play.fill");}p.row("New game",if u.loaded{"Confirm before replacing resume"}else{"Begin your journey"},"sparkles");"Retold"}
+            Intro=>{p.subtitle="NEW GAME".into();p.body=c.speech()[..5].iter().map(|&x|speech(text::decode(&self.rom,x,&self.names()))).filter(|s|!s.is_empty()).collect::<Vec<_>>().join("\n\n");p.row("Choose names","","arrow.right");"Introduction"}
+            Name=>{p.subtitle=if u.loaded{"Replaces auto-resume only"}else{"Up to 7 characters each"}.into();"Choose names"}
+            Editor=>{p.subtitle="Edit this session".into();"Save editor"}
+            Start=>{
+                p.subtitle=place;
+                for (s,t,i) in [("Party",format!("{} / 6",j.party.len()),"person.2.fill"),("Bag",format!("{} / 20",j.bag.len()),"bag.fill"),("Pokédex",format!("{} seen",j.seen.len()),"book.closed.fill"),("Trainer card",j.player.clone(),"person.text.rectangle.fill"),("Save",time,"square.and.arrow.down"),("Load save",String::new(),"arrow.clockwise"),("Rewind",String::new(),"gobackward.5"),("Save editor",String::new(),"slider.horizontal.3")] {p.row(s,t,i);}
+                if self.has_terminal(){p.row("PC","Storage","desktopcomputer");}p.row("Return to game","","arrow.uturn.left");"Menu"
+            }
+            Card=>{p.subtitle=j.player.clone();p.body=format!("Rival      {}\n\n{}\n\nBadges    {} / 8\n\nSteps      {}\n\nPlayed    {time}\n\n{place}",j.rival,money,j.badges.count_ones(),j.steps);"Trainer card"}
+            Party|Deposit|Withdraw|Swap|Target(_)=>{
+                let members=if u.page==Withdraw{&j.boxed}else{&j.party};
+                p.rows=members.iter().map(|m|Panel::member(&c,m)).collect();
+                if members.is_empty(){p.body=if u.page==Withdraw{"No one in storage yet."}else{"Your party is empty."}.into();}
+                match u.page{Deposit=>"Deposit",Withdraw=>"Withdraw",Swap=>"Switch lead",Target(_)=>"Use on",_=>"Party"}
+            }
+            Member(i)=>{if let Some(m)=j.party.get(i){let [hp,atk,def,speed,special]=m.stats;p.subtitle=c.name(m.species);
+                p.body=format!("Level {}    HP {} / {hp}\nAttack {atk}    Defense {def}\nSpeed {speed}    Special {special}\n{} XP",m.level,m.hp,m.xp);
+                for (id,pp) in m.moves.into_iter().zip(m.pp){if id!=0{p.body.push_str(&format!("\n{}    {pp} PP",c.skill_name(id)));}}
+                if i>0&&m.hp>0{p.row("Make lead","","arrow.up.circle");}}
+                "Summary"}
+            Index=>{p.subtitle=format!("{} seen  ·  {} owned",j.seen.len(),j.owned.len());for &d in &j.seen {if let Some(idx)=c.index(d){p.row(c.name(idx),format!("No. {d:03}"),if j.owned.contains(&d){"checkmark.circle.fill"}else{"eye"});}}if p.rows.is_empty(){p.body="Meet a creature to add an entry.".into();}"Pokédex"}
+            Record(d)=>{if let Some(idx)=c.index(d){p.subtitle=format!("No. {d:03}  ·  {}",c.name(idx));p.body=if j.owned.contains(&d){let [h,a,b,s,t]=c.species(idx).stats;format!("Owned\n\nBase HP  {h}\nAttack  {a}\nDefense  {b}\nSpeed  {s}\nSpecial  {t}")}else{"Seen, not caught yet.".into()};}"Pokédex"}
+            Bag|Store|Retrieve|Sell=>{p.subtitle=money;let items=if u.page==Retrieve{&j.stored}else{&j.bag};for &(item,n) in items {p.row(c.item(item),if u.page==Sell{format!("{n}  ·  {} each",c.price(item)/2)}else{format!("× {n}")},"cube.fill");}if items.is_empty(){p.body="Nothing here yet.".into();}match u.page{Sell=>"Sell one",Store=>"Store item",Retrieve=>"Get item",_=>"Bag"}}
+            Storage=>{p.row("Withdraw item",format!("{} stored",j.stored.len()),"tray.and.arrow.down");p.row("Deposit item",format!("{} in bag",j.bag.len()),"tray.and.arrow.up");p.row("Withdraw member",format!("{} stored",j.boxed.len()),"person.badge.plus");p.row("Deposit member",format!("{} in party",j.party.len()),"person.badge.minus");"PC storage"}
+            Shop=>{p.subtitle=money;p.row("Buy","","basket.fill");p.row("Sell","","tag.fill");"Mart"}
+            Buy=>{p.subtitle=money;for &item in &u.stock {p.row(c.item(item),format!("{} each",c.price(item)),"basket.fill");}"Buy one"}
+            Heal=>{p.row("Restore party","HP, status and PP","cross.case.fill");"Care center"}
+            Battle=>{p.row("Fight","","bolt.fill");p.row("Bag","","bag.fill");p.row("Switch","","arrow.left.arrow.right");if j.opponent.is_none(){p.row("Run","","figure.run");"Wild encounter"}else{"Trainer battle"}}
+            Skills=>{if let Some(m)=j.party.first(){for (id,pp) in m.moves.into_iter().zip(m.pp){if id!=0{p.row(c.skill_name(id),format!("{pp} PP"),"bolt.fill");}}}if p.rows.is_empty(){p.row("Last resort","Recoil","bolt");}"Fight"}
+            Save|Load|Rewind=>{p.body=match u.page{Save=>"Replace your manual save? Auto-resume stays separate.",Load=>"Replace this session with your manual save?",_=>"Go back about five seconds?"}.into();p.row("Confirm","","checkmark");p.row("Cancel","","xmark");match u.page{Save=>"Save game",Load=>"Load save",_=>"Rewind"}}
+        }.into();
+        p
+    }
+    fn has_terminal(&self) -> bool {
+        self.map_id() == self.lay.reds_house_2f
+            || self.map_name().ends_with("_POKECENTER")
+            || self.map_name() == "INDIGO_PLATEAU_LOBBY"
+    }
+    pub(super) fn ui_input(&mut self, pressed: B) -> bool {
+        if self.ui.page == Field && self.ui.log.is_empty() {
+            if self.textbox.is_some() || self.fade.is_some() {
+                return false;
+            }
+            self.ui.pending_start |= pressed.contains(B::START);
+            if self.ow.player.step.is_none() {
+                if std::mem::take(&mut self.ui.pending_start) {
+                    self.ui.goto(Start);
+                    self.ui.sound = 1;
+                    return true;
+                }
+                if pressed.contains(B::SELECT) {
+                    self.ui.request = 1;
+                    return true;
+                }
+                if pressed.contains(B::A)
+                    && self.field_action(pressed.direction().unwrap_or(self.ow.player.facing))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if pressed == B::empty() {
+            return true;
+        }
+        if !self.ui.log.is_empty() {
+            if pressed.intersects(B::A | B::B) {
+                self.choose(0);
+            }
+            return true;
+        }
+        if pressed.contains(B::B) || pressed.contains(B::START) && self.ui.page == Start {
+            self.back();
+        } else if pressed.intersects(B::A | B::START) {
+            self.choose(self.ui.cursor);
+        } else if let Some(d) = pressed.direction() {
+            let n = self.panel().rows.len();
+            if n > 0 {
+                self.ui.cursor = (self.ui.cursor
+                    + if matches!(d, super::Dir::Up | super::Dir::Left) {
+                        n - 1
+                    } else {
+                        1
+                    })
+                    % n;
+                self.ui.changed();
+                self.ui.sound = 1;
+            }
+        }
+        true
+    }
+    pub fn back(&mut self) {
+        let page = self.ui.page;
+        let u = &mut self.ui;
+        if !u.log.is_empty() {
+            u.log.clear();
+            u.changed();
+            return;
+        }
+        let next = match page {
+            Field | Title | Battle => return,
+            Intro => Title,
+            Name => Intro,
+            Start | Heal | Storage | Shop => Field,
+            Skills | Swap => Battle,
+            Member(_) => Party,
+            Record(_) => Index,
+            Target(_) => Bag,
+            Buy | Sell => Shop,
+            Deposit | Withdraw | Store | Retrieve => Storage,
+            Bag if self.journey.battle.is_some() => Battle,
+            _ => Start,
+        };
+        u.goto(next);
+        u.sound = 1;
+    }
+    pub fn choose(&mut self, i: usize) {
+        if !self.ui.log.is_empty() {
+            self.ui.log.clear();
+            self.ui.changed();
+            return;
+        }
+        if i >= self.panel().rows.len() {
+            return;
+        }
+        let has_pc = self.has_terminal();
+        let c = super::catalog::Book {
+            rom: &self.rom,
+            id: self.id,
+        };
+        let u = &mut self.ui;
+        let j = &mut self.journey;
+        u.sound = 1;
+        u.changed();
+        match u.page {
+            Title if u.loaded && i == 0 => {
+                u.reset(j.battle.is_some());
+            }
+            Title => u.goto(Intro),
+            Intro => u.goto(Name),
+            Start => u.goto(
+                [
+                    Party,
+                    Bag,
+                    Index,
+                    Card,
+                    Save,
+                    Load,
+                    Rewind,
+                    Editor,
+                    if has_pc { Storage } else { Field },
+                    Field,
+                ][i],
+            ),
+            Party => u.goto(Member(i)),
+            Member(n) => {
+                j.party.swap(0, n);
+                u.goto(Party);
+            }
+            Index => {
+                if let Some(&d) = j.seen.iter().nth(i) {
+                    u.goto(Record(d));
+                }
+            }
+            Bag => {
+                if j.bag[i].0 <= 4 {
+                    self.use_item(i, 0);
+                } else {
+                    u.goto(Target(i));
+                }
+            }
+            Target(slot) => self.use_item(slot, i),
+            Storage => u.goto([Retrieve, Store, Withdraw, Deposit][i]),
+            Store => {
+                if journey::add(&mut j.stored, j.bag[i].0, 50) {
+                    journey::take(&mut j.bag, i);
+                    u.goto(Storage);
+                } else {
+                    u.notice("Storage is full.");
+                }
+            }
+            Retrieve => {
+                if journey::add(&mut j.bag, j.stored[i].0, 20) {
+                    journey::take(&mut j.stored, i);
+                    u.goto(Storage);
+                } else {
+                    u.notice("The bag is full.");
+                }
+            }
+            Deposit => {
+                if !j.party.iter().enumerate().any(|(n, m)| n != i && m.hp > 0) {
+                    u.notice("Keep a healthy member with you.");
+                } else if j.boxed.len() >= 240 {
+                    u.notice("Storage is full.");
+                } else {
+                    j.boxed.push(j.party.remove(i));
+                    u.goto(Storage);
+                }
+            }
+            Withdraw => {
+                if j.party.len() >= 6 {
+                    u.notice("Your party is full.");
+                } else {
+                    j.party.push(j.boxed.remove(i));
+                    u.goto(Storage);
+                }
+            }
+            Shop => u.goto(if i == 0 { Buy } else { Sell }),
+            Buy => {
+                let id = u.stock[i];
+                let cost = c.price(id);
+                if cost == 0 || cost > j.cash {
+                    u.notice("Not enough funds.");
+                } else if journey::add(&mut j.bag, id, 20) {
+                    j.cash -= cost;
+                    u.sound = 4;
+                    u.notice(&format!("Bought {}.", c.item(id)));
+                } else {
+                    u.notice("Your bag is full.");
+                }
+            }
+            Sell => {
+                let price = c.price(j.bag[i].0) / 2;
+                if price == 0 || j.cash + price > 999999 {
+                    u.notice("Cannot sell this.");
+                } else {
+                    journey::take(&mut j.bag, i);
+                    j.cash += price;
+                    u.cursor = 0;
+                    u.notice(&format!("Sold for {price}."));
+                }
+            }
+            Heal => {
+                j.heal(&c);
+                u.goto(Field);
+                u.sound = 4;
+                u.notice("Party fully restored.");
+            }
+            Battle => match i {
+                0 => u.goto(Skills),
+                1 => u.goto(Bag),
+                2 => u.goto(Swap),
+                _ => self.turn(Action::Run),
+            },
+            Swap => self.turn(Action::Switch(i)),
+            Skills => {
+                let slot = j.party[0]
+                    .moves
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| **m != 0)
+                    .nth(i)
+                    .map(|(n, _)| n)
+                    .unwrap_or(0);
+                self.turn(Action::Move(slot));
+            }
+            Save | Load | Rewind => {
+                if i == 0 {
+                    u.request = match u.page {
+                        Save => 1,
+                        Load => 2,
+                        _ => 3,
+                    }
+                } else {
+                    u.goto(Start)
+                }
+            }
+            _ => {}
+        }
+    }
+}

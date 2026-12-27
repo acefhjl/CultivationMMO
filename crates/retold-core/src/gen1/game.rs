@@ -1,7 +1,13 @@
 //! One running Red, Blue or Yellow: the overworld, the text box, fades between maps,
 //! options and resuming where you left off.
 
+#[cfg(any(feature = "simulator-fixture", test))]
+pub mod fixture;
+mod catalog;
 mod dialogue;
+mod journey;
+mod play;
+mod ui;
 mod messages;
 #[cfg(test)]
 mod tests;
@@ -43,6 +49,9 @@ pub struct Game {
     pub frame: Frame,
     view: (usize, usize),
     pub options: Options,
+    journey: journey::Journey,
+    ui: ui::Ui,
+    trail: Option<(i32, i32)>,
     prev: Buttons,
     fade: Option<Fade>,
     player_name: Vec<u8>,
@@ -78,6 +87,9 @@ impl Game {
             frame: Frame::new(160, 144),
             view: (20, 18),
             options: Options::default(),
+            journey: Default::default(),
+            ui: Default::default(),
+            trail: None,
             prev: Buttons::empty(),
             fade: None,
             player_name: text::encode("RED"),
@@ -108,6 +120,11 @@ impl Game {
     fn load_sprites(&mut self) {
         let mut ids: Vec<u8> = self.ow.npcs.iter().map(|n| n.sprite).collect();
         ids.push(1);
+        if self.id==GameId::Yellow && !self.sprites.contains_key(&255) {
+            let base=crate::rom::FarPtr::new(0x3f,0x67ef);
+            let frames=(0..6).map(|i|std::array::from_fn(|j|decode_2bpp(&self.rom.bytes(base.offset(i*64+j as u16*16),16)))).collect();
+            self.sprites.insert(255,frames);
+        }
         for id in ids {
             if !self.sprites.contains_key(&id) {
                 let frames = data::sprite_frames(&self.rom, self.lay, id);
@@ -121,7 +138,10 @@ impl Game {
             ColorMode::SuperGameBoy => {
                 let h = &self.ow.map.header;
                 let id = data::overworld_palette_id(self.lay, h.id, h.tileset, self.ow.last_map);
-                data::sgb_palette(&self.rom, self.lay, id)
+                if self.id==GameId::Yellow && self.options.color_plus {
+                    let at=crate::rom::FarPtr::new(0x1c,0x6af9+u16::from(id)*8);
+                    std::array::from_fn(|n|crate::gfx::rgb555(self.rom.word(at.offset(n as u16*2))))
+                }else{data::sgb_palette(&self.rom, self.lay, id)}
             }
             ColorMode::Classic => [rgb(0x9b, 0xbc, 0x0f), rgb(0x8b, 0xac, 0x0f), rgb(0x30, 0x62, 0x30), rgb(0x0f, 0x38, 0x0f)],
             ColorMode::Gray => [rgb(255, 255, 255), rgb(0xaa, 0xaa, 0xaa), rgb(0x55, 0x55, 0x55), rgb(0, 0, 0)],
@@ -132,6 +152,8 @@ impl Game {
     pub fn step(&mut self, held: Buttons) {
         let pressed = held & !self.prev;
         self.prev = held;
+        if self.ui_input(pressed) {return;}
+        self.journey.ticks = self.journey.ticks.saturating_add(1);
 
         if let Some(f) = &mut self.fade {
             f.frame += 1;
@@ -159,6 +181,7 @@ impl Game {
             npcs_wander: true,
             has_partner: self.progress.has_partner(),
         };
+        let before = (self.map_id(), self.ow.player.x, self.ow.player.y);
         let ev = self.ow.frame(&self.rom, self.lay, &input, &motion, talking);
 
         if let Some(tb) = &mut self.textbox {
@@ -172,10 +195,15 @@ impl Game {
             }
         }
 
+        if before.0 != self.map_id() {self.apply_objects();self.trail=None;}
+        if !talking && before != (self.map_id(), self.ow.player.x, self.ow.player.y) {
+            self.stepped(before, matches!(ev,Event::None));
+        }
         match ev {
-            Event::Talk { text, .. } => self.open_text(text),
+            Event::Talk {text, npc} => self.interaction(text, npc),
             Event::NeedPartner => self.warn_at_grass(),
             Event::Warp { map, warp } => {
+                self.ui.sound=2;
                 if self.options.fades {
                     self.fade = Some(Fade { frame: 0, warp: (map, warp) });
                 } else {
@@ -197,19 +225,27 @@ impl Game {
 
     fn take_warp(&mut self, map: u8, warp: u8) {
         if self.ow.take_warp(&self.rom, self.lay, map, warp) {
-            self.update_lab();
+            self.apply_objects();
+            self.trail = None;
             self.load_sprites();
         }
     }
 
     pub fn render(&mut self) {
+        let skin=self.options.skin;
+        if skin!=0 && !self.sprites.contains_key(&skin){self.sprites.insert(skin,data::sprite_frames(&self.rom,self.lay,skin));}
         let pal = self.palette();
         let (w, h) = self.view;
         self.frame.resize(w * 8, h * 8);
         let sprites = &self.sprites;
-        let lookup = |id: u8| sprites.get(&id).map(|v| v.as_slice());
+        let skin=self.options.skin;
+        let lookup = |id: u8| sprites.get(&if id==1 && skin!=0 && sprites.get(&skin).is_some_and(|v| v.len()>=6) {skin}else{id}).map(|v| v.as_slice());
         let art = Art { sprite: &lookup, font: &self.font, box_tiles: &self.box_tiles };
-        render::draw_overworld(&mut self.frame, &self.ow, &art, &pal, w, h);
+        let companion=self.companion();
+        let visible=companion.is_some();
+        if let Some(follower)=companion{self.ow.npcs.push(follower);}
+        render::draw_scene(&mut self.frame, &self.ow, &art, &pal, w, h, self.options.camera);
+        if visible {self.ow.npcs.pop();}
         if let Some(tb) = &self.textbox {
             render::draw_textbox(&mut self.frame, tb, &art, &pal, w, h);
         }
@@ -218,55 +254,6 @@ impl Game {
             let amount = (t as u32 * 255 / FADE_FRAMES as u32).min(255) as u8;
             self.frame.fade_toward(pal[0], amount);
         }
-    }
-
-    /// Where you are, so the app can bring you back to the same spot.
-    pub fn save(&self) -> Vec<u8> {
-        let p = &self.ow.player;
-        let mut out = b"RTLD".to_vec();
-        out.push(2);
-        out.push(self.id as u8);
-        out.push(self.map_id());
-        out.extend_from_slice(&(p.x as i16).to_le_bytes());
-        out.extend_from_slice(&(p.y as i16).to_le_bytes());
-        out.push(p.facing as u8);
-        out.push(self.ow.last_map);
-        out.push(self.progress.save());
-        out
-    }
-
-    pub fn load(&mut self, data: &[u8]) -> bool {
-        if data.len() < 12 || &data[0..4] != b"RTLD" || data[5] != self.id as u8 {
-            return false;
-        }
-        // Older builds only stored the position. Keep it, even on Route 1.
-        let progress = match data[4] {
-            1 => Progress::Exploring,
-            2 if data.len() >= 14 => {
-                let Some(state) = Progress::load(self.id, data[13]) else { return false };
-                state
-            }
-            _ => return false,
-        };
-        let map = data[6];
-        let x = i16::from_le_bytes([data[7], data[8]]) as i32;
-        let y = i16::from_le_bytes([data[9], data[10]]) as i32;
-        let facing = Dir::from_u8(data[11]);
-        let last = *data.get(12).unwrap_or(&self.lay.pallet_town);
-        let Some(ow) = Overworld::new(&self.rom, self.lay, map, x, y, facing, last) else { return false };
-        if !ow.map.inside(x, y) {
-            return false;
-        }
-        self.ow = ow;
-        self.progress = progress;
-        self.update_lab();
-        self.prev = Buttons::empty();
-        self.after = After::Close;
-        self.textbox = None;
-        self.fade = None;
-        self.load_sprites();
-        self.render();
-        true
     }
 
     /// The first bytes of a map text, for working out why it shows nothing (desk tool).
@@ -285,7 +272,8 @@ impl Game {
         if !self.ow.enter_map(&self.rom, self.lay, map, x, y) {
             return false;
         }
-        self.update_lab();
+        self.apply_objects();
+            self.trail = None;
         self.load_sprites();
         self.render();
         true

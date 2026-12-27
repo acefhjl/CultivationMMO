@@ -29,7 +29,7 @@ jobs:
       - name: Build the engine on Linux first (fails fast and cheap)
         run: |
           rustc --version
-          cargo test --workspace --locked --release
+          cargo test --workspace --locked --release --all-features
 
   ipa:
     needs: checks
@@ -91,3 +91,23 @@ jobs:
           path: native/ios/build/Retold.ipa
           if-no-files-found: error
           retention-days: 30
+
+  simulator:
+    needs: checks
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run iPhone UI tests with an original test field
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          command -v xcodegen || brew install xcodegen
+          bash native/ios/check-simulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Simulator
+          path: |
+            native/ios/build/pictures/
+            native/ios/build/simulator.log
+          retention-days: 3

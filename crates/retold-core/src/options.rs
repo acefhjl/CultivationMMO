@@ -25,6 +25,13 @@ pub struct Options {
     pub colors: ColorMode,
     /// Fade the screen when going through doors.
     pub fades: bool,
+    pub camera: crate::gen1::render::Camera,
+    pub color_plus: bool,
+    pub companion: bool,
+    pub skin: u8,
+    pub encounter_rate: u16,
+    pub battle_speed: u8,
+    pub modern: bool,
 }
 
 impl Default for Options {
@@ -37,6 +44,13 @@ impl Default for Options {
             run_with_b: true,
             colors: ColorMode::SuperGameBoy,
             fades: true,
+            camera: Default::default(),
+            color_plus: false,
+            companion: true,
+            skin: 0,
+            encounter_rate: 100,
+            battle_speed: 1,
+            modern: false,
         }
     }
 }
@@ -50,6 +64,15 @@ pub mod key {
     pub const RUN_WITH_B: u32 = 5;
     pub const COLORS: u32 = 6;
     pub const FADES: u32 = 7;
+    pub const VOXEL: u32 = 8;
+    pub const TILT: u32 = 9;
+    pub const ZOOM: u32 = 10;
+    pub const COLOR_PLUS: u32 = 11;
+    pub const COMPANION: u32 = 12;
+    pub const SKIN: u32 = 13;
+    pub const ENCOUNTER_RATE: u32 = 14;
+    pub const BATTLE_SPEED: u32 = 15;
+    pub const MODERN: u32 = 16;
 }
 
 impl Options {
@@ -69,6 +92,15 @@ impl Options {
                 }
             }
             key::FADES => self.fades = v != 0,
+            key::VOXEL => self.camera.voxel = v != 0,
+            key::TILT => self.camera.tilt = v.min(60),
+            key::ZOOM => self.camera.zoom = u16::from(v.clamp(75, 200)),
+            key::COLOR_PLUS => self.color_plus = v != 0,
+            key::COMPANION => self.companion = v != 0,
+            key::SKIN => self.skin = v.min(60),
+            key::ENCOUNTER_RATE => self.encounter_rate = u16::from(v.min(200)),
+            key::BATTLE_SPEED => self.battle_speed = v.clamp(1, 4),
+            key::MODERN => self.modern = v != 0,
             _ => {}
         }
     }

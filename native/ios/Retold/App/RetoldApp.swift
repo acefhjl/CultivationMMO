@@ -4,8 +4,17 @@ import SwiftUI
 struct RetoldApp: App {
     var body: some Scene {
         WindowGroup {
-            LibraryView()
-                .preferredColorScheme(.dark)
+            Group {
+                #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("-retoldField") {
+                    PlayView(game: .red)
+                } else {
+                    LibraryView()
+                }
+                #else
+                LibraryView()
+                #endif
+            }.preferredColorScheme(.dark)
         }
     }
 }

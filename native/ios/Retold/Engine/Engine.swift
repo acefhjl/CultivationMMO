@@ -61,6 +61,14 @@ final class Session {
         self.game = game
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    init?(fixture game: Game) {
+        guard let h = retold_fixture(UInt8(game.rawValue)) else { return nil }
+        handle = h
+        self.game = game
+    }
+    #endif
+
     deinit { retold_close(handle) }
 
     func setView(tilesWide: Int, tilesHigh: Int) {
@@ -116,4 +124,39 @@ struct Pad: OptionSet {
     static let left = Pad(rawValue: 32)
     static let up = Pad(rawValue: 64)
     static let down = Pad(rawValue: 128)
+}
+
+struct PlayPanel: Decodable {
+    struct Row: Decodable {
+        let title, detail, icon: String
+        let health: Double?
+    }
+    let mode, title, subtitle, body, player, rival: String
+    let cash, cursor: Int
+    let rows: [Row]
+    let log: [String]
+    let foe, lead: Row?
+}
+
+extension Session {
+    var active: Bool { retold_active(handle) == 1 }
+    var revision: UInt32 { retold_panel_revision(handle) }
+    var area: UInt32 { retold_area(handle) }
+    func title(loaded: Bool) { retold_title(handle, loaded ? 1 : 0) }
+    func select(_ index: Int) { retold_select(handle, Int32(index)) }
+    func sound() -> UInt8 { retold_sound(handle) }
+    func request() -> UInt8 { retold_io(handle) }
+    func report(_ request: UInt8, ok: Bool) { retold_io_result(handle, request, ok ? 1 : 0) }
+    func panel() -> PlayPanel? {
+        let size = retold_panel(handle, nil, 0)
+        guard size > 0 && size < 1_048_576 else { return nil }
+        var data = Data(count: size)
+        let count = data.withUnsafeMutableBytes { retold_panel(handle, $0.bindMemory(to: UInt8.self).baseAddress, size) }
+        guard count == size else { return nil }
+        return try? JSONDecoder().decode(PlayPanel.self, from: data)
+    }
+    func edit(_ player: String, rival: String, cash: UInt32) -> Bool {
+        let a = Array(player.utf8), b = Array(rival.utf8)
+        return retold_profile(handle, a, a.count, b, b.count, cash) == 1
+    }
 }
