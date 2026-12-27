@@ -115,7 +115,7 @@ impl Battle {
             if matches!(m.status, POISON | BURN) {
                 let cause = if m.status == POISON { "Poison" } else { "Burn" };
                 let lost = m.take(tick);
-                log.push(format!("{cause}: {} -{lost}.", c.name(m.species)));
+                log.push(format!("{cause}: {} -{lost}.", m.display_name(c)));
             }
             if m.hp > 0 && side.seeded {
                 let lost = m.take(tick);
@@ -148,7 +148,7 @@ impl<C: Catalog> Strike<'_, C> {
     }
 
     fn ready(&mut self) -> bool {
-        let name = self.c.name(self.user.species);
+        let name = self.user.display_name(self.c);
         let reason = if self.own.flinched {
             "flinched"
         } else if self.own.recharge {
@@ -217,7 +217,7 @@ impl<C: Catalog> Strike<'_, C> {
             self.own.last_skill = id;
             self.log.push(format!(
                 "{} used {}.",
-                self.c.name(self.user.species),
+                self.user.display_name(self.c),
                 self.c.skill_name(id)
             ));
             self.c.skill(id)
@@ -365,7 +365,7 @@ impl<C: Catalog> Strike<'_, C> {
         } else if chance == 100 || self.roll(100) < chance {
             self.target.status = status;
             self.log
-                .push(format!("{} {label}!", self.c.name(self.target.species)));
+                .push(format!("{} {label}!", self.target.display_name(self.c)));
         }
     }
 

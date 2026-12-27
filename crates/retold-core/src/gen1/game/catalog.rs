@@ -47,6 +47,13 @@ impl Book<'_> {
     fn addr(self, bank: u8, rb: u16, y: u16) -> P {
         P::new(bank, if self.yellow() { y } else { rb })
     }
+    fn base(self, dex: u8) -> P {
+        if dex == 151 && !self.yellow() {
+            P::new(1, 0x425b)
+        } else {
+            P::new(14, 0x43de + 28 * u16::from(dex - 1))
+        }
+    }
     pub fn raw_name(self, id: u8) -> Vec<u8> {
         let p = if self.yellow() {
             P::new(0x3a, 0x4000)
@@ -256,11 +263,7 @@ impl Catalog for Book<'_> {
         if dex == 0 {
             return Species::default();
         }
-        let p = if dex == 151 && !self.yellow() {
-            P::new(1, 0x425b)
-        } else {
-            P::new(14, 0x43de + 28 * u16::from(dex - 1))
-        };
+        let p = self.base(dex);
         let data = self.rom.bytes(p, 28);
         let mut out = Species {
             stats: data[1..6].try_into().unwrap(),
@@ -307,6 +310,32 @@ impl Catalog for Book<'_> {
             q = q.offset(2);
         }
         out
+    }
+    // The cartridge stores four coefficients per growth curve: a fractional
+    // cubic term, sign/magnitude quadratic, linear and negative constant.
+    fn min_experience(&self, id: u8, level: u8) -> u32 {
+        let l = i64::from(level.min(100));
+        let fallback = l.pow(3) as u32;
+        let dex = self.dex(id);
+        if dex == 0 {
+            return fallback;
+        }
+        let curve = self.rom.byte(self.base(dex).offset(19));
+        if curve >= 6 {
+            return fallback;
+        }
+        let p = self.addr(0x16, 0x501d, 0x4e73).offset(u16::from(curve) * 4);
+        let fraction = self.rom.byte(p);
+        let num = i64::from(fraction >> 4);
+        let den = i64::from(fraction & 15);
+        if den == 0 || num == 0 {
+            return fallback;
+        }
+        let sign = self.rom.byte(p.offset(1));
+        let quadratic = i64::from(sign & 127) * if sign & 128 != 0 { -1 } else { 1 };
+        let linear = i64::from(self.rom.byte(p.offset(2)));
+        let constant = i64::from(self.rom.byte(p.offset(3)));
+        (num * l.pow(3) / den + quadratic * l * l + linear * l - constant).clamp(0, 0xffffff) as u32
     }
     fn skill(&self, id: u8) -> Skill {
         if !(1..=165).contains(&id) {

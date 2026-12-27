@@ -14,6 +14,9 @@ pub trait Catalog {
     fn skill(&self, id: u8) -> Skill;
     /// Percent, applied once per distinct defending kind.
     fn efficacy(&self, kind: u8, against: u8) -> u16;
+    fn min_experience(&self, _id: u8, level: u8) -> u32 {
+        threshold(level)
+    }
     fn name(&self, id: u8) -> String {
         format!("Creature {id}")
     }
@@ -131,7 +134,7 @@ impl Member {
             level,
             hp: stats[0],
             stats,
-            xp: threshold(level),
+            xp: c.min_experience(species, level),
             ..Self::default()
         };
         info.moves.sort_by_key(|&(at, _)| at);
@@ -199,11 +202,11 @@ impl Member {
         let gain = (raw * if trainer { 3 } else { 2 } / 12).max(1);
         self.xp = self
             .xp
-            .max(threshold(self.level))
+            .max(c.min_experience(self.species, self.level))
             .saturating_add(gain)
-            .min(threshold(LEVEL_CAP));
+            .min(c.min_experience(self.species, LEVEL_CAP));
         log.push(format!("Gained {gain} XP."));
-        while self.level < LEVEL_CAP && self.xp >= threshold(self.level + 1) {
+        while self.level < LEVEL_CAP && self.xp >= c.min_experience(self.species, self.level + 1) {
             self.level += 1;
             log.push(format!("Level {}!", self.level));
             let mut info = c.species(self.species);
@@ -361,7 +364,7 @@ impl Battle {
                 }
                 party.swap(0, slot);
                 self.sides[0] = Side::default();
-                log.push(format!("Go, {}!", c.name(party[0].species)));
+                log.push(format!("Go, {}!", party[0].display_name(c)));
             }
             Action::Capture(bonus) => {
                 if self.trainer || !matches!(bonus, 1..=3 | 255) {
@@ -379,7 +382,7 @@ impl Battle {
                 let chance = u64::from(rate * vitality * status) * u64::from(bonus) / u64::from(6 * max);
                 if bonus == 255 || u64::from(self.roll(255)) < chance {
                     let caught = self.foes.remove(0);
-                    log.push(format!("Caught {}!", c.name(caught.species)));
+                    log.push(format!("Caught {}!", caught.display_name(c)));
                     return self.finish(Outcome::Caught(caught), log);
                 }
                 log.push("Broke free!".into());
@@ -434,7 +437,7 @@ impl Battle {
             side.flinched = false;
         }
         if self.foes[0].hp == 0 {
-            log.push(format!("{} fell.", c.name(self.foes[0].species)));
+            log.push(format!("{} fell.", self.foes[0].display_name(c)));
             party[0].reward(c, &self.foes[0], self.trainer, &mut log);
         }
         self.replace(c, party, log)
@@ -444,13 +447,13 @@ impl Battle {
         if self.foes[0].hp == 0 {
             self.foes.retain(|foe| foe.hp > 0);
             if let Some(foe) = self.foes.first() {
-                log.push(format!("Next: {}!", c.name(foe.species)));
+                log.push(format!("Next: {}!", foe.display_name(c)));
             }
             self.sides[1] = Side::default();
             self.sides[0].trapped = 0;
         }
         if party[0].hp == 0 {
-            log.push(format!("{} fell.", c.name(party[0].species)));
+            log.push(format!("{} fell.", party[0].display_name(c)));
             let Some(slot) = party.iter().position(|m| m.hp > 0) else {
                 log.push("Defeated.".into());
                 return self.finish(Outcome::Lost, log);
@@ -458,7 +461,7 @@ impl Battle {
             party.swap(0, slot);
             self.sides[0] = Side::default();
             self.sides[1].trapped = 0;
-            log.push(format!("Go, {}!", c.name(party[0].species)));
+            log.push(format!("Go, {}!", party[0].display_name(c)));
         }
         if self.foes.is_empty() {
             log.push("Victory!".into());

@@ -20,7 +20,10 @@ final class RetoldUITests: XCTestCase {
     func button(_ name: String) {
         let b = app.buttons[name].firstMatch
         XCTAssertTrue(b.exists || b.waitForExistence(timeout: 8), "Missing \(name): \(app.debugDescription)")
-        if !b.isHittable { app.swipeUp(); Thread.sleep(forTimeInterval: 0.35) }
+        if !b.isHittable {
+            app.swipeUp()
+            Thread.sleep(forTimeInterval: 0.45)
+        }
         b.tap()
     }
     func heading(_ name: String) {

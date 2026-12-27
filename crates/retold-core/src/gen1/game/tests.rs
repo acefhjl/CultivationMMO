@@ -724,3 +724,20 @@ fn select_quick_save_cannot_write_the_manual_slot() {
     select(&mut g, "Confirm");
     assert_eq!(g.request(), 1);
 }
+
+#[test]
+fn experience_growth_uses_cartridge_curve_and_member_summary() {
+    use crate::battle::Catalog;
+    for id in 1..=3 {
+        let mut g = fixture::demo(id);
+        let c = g.book();
+        let m = &g.journey.party[0];
+        assert_eq!(m.xp, 254);
+        assert_eq!(c.min_experience(1, 7), 396);
+        assert_eq!(c.min_experience(1, 0), 0);
+        tap(&mut g, B::START);
+        select(&mut g, "Party");
+        select(&mut g, "EMBER");
+        assert!(snapshot(&g)["body"].as_str().unwrap().contains("142 to next"));
+    }
+}

@@ -110,6 +110,11 @@ pub fn demo(id: u8) -> Game {
             &[dex, 65, 74, 48, 70, 86, 3, 3, 170, 120, 0, 0, 0, 0, 0, 1, 2],
         );
     }
+    // Example growth curve for this invented roster, not game data.
+    put(
+        P::new(0x16, if yellow { 0x4e73 } else { 0x501d }),
+        &[0x54, 0x82, 10, 4],
+    );
     put(P::new(14, 0x4000), &[1, 0, 48, 3, 255, 30, 2, 10, 0, 3, 255, 12]);
     let mut names = text::encode("Pulse");
     names.push(0x50);

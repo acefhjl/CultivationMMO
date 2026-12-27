@@ -350,6 +350,10 @@ impl Game {
                     let [hp, atk, def, speed, special] = m.stats;
                     p.subtitle = m.display_name(&c);
                     p.body=format!("Level {}    HP {} / {hp}\nAttack {atk}    Defense {def}\nSpeed {speed}    Special {special}\n{} XP",m.level,m.hp,m.xp);
+                    if m.level < 100 {
+                        let needed = c.min_experience(m.species, m.level + 1).saturating_sub(m.xp);
+                        p.body.push_str(&format!("  ·  {needed} to next"));
+                    }
                     for (id, pp) in m.moves.into_iter().zip(m.pp) {
                         if id != 0 {
                             p.body.push_str(&format!("\n{}    {pp} PP", c.skill_name(id)));
