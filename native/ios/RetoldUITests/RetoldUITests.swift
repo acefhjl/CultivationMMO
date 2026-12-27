@@ -194,25 +194,36 @@ final class RetoldUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Ripple' AND label CONTAINS 'Level 7' AND NOT (label CONTAINS 'Glide')")).firstMatch.exists, app.debugDescription)
         photo("trained")
     }
-    func file(_ name: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] %@", name)).firstMatch
+    // Files can take a long time to start on a fresh simulator. Its title
+    // can match the Retold section header behind the sheet. Only tap a
+    // visible file/folder or control, never a hidden heading.
+    private func pickerItem(_ name: String) -> XCUIElement? {
+        let candidates = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH[c] %@ OR identifier BEGINSWITH[c] %@", name, name))
+        return candidates.allElementsBoundByIndex.first { item in
+            item.isHittable && item.elementType != .navigationBar && item.elementType != .application
+                && !(name == "Retold" && item.elementType == .staticText && item.frame.width > 300)
+        }
     }
     func importFile(_ name: String) {
         button("Import save")
-        let entry = file(name)
-        if !entry.waitForExistence(timeout: 6) {
+        let entry = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] %@ OR identifier BEGINSWITH[c] %@", name, name)).firstMatch
+        if !entry.waitForExistence(timeout: 35) {
             photo("files")
-            if app.buttons["Browse"].firstMatch.exists { app.buttons["Browse"].firstMatch.tap() }
-            if file("On My iPhone").waitForExistence(timeout: 3) { file("On My iPhone").tap() }
-            if file("Retold").waitForExistence(timeout: 3) { file("Retold").tap() }
+            print("Files at open: \(app.debugDescription)")
+            if let browse = pickerItem("Browse") { browse.tap() }
+            if !entry.exists, let local = pickerItem("On My iPhone") { local.tap() }
+            if !entry.exists, let folder = pickerItem("Retold") { folder.tap() }
         }
-        XCTAssertTrue(entry.waitForExistence(timeout: 6),app.debugDescription)
-        entry.tap()
-        if app.buttons["Open"].firstMatch.exists {app.buttons["Open"].firstMatch.tap()}
+        XCTAssertTrue(entry.exists || entry.waitForExistence(timeout: 15),app.debugDescription)
+        photo("picker")
+        guard let item = pickerItem(name) else { XCTFail("Not a visible file: \(app.debugDescription)"); return }
+        item.tap()
+        if let open = pickerItem("Open"), open.isEnabled { open.tap() }
         button("Replace auto-resume")
-        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 6),app.debugDescription)
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 12),app.debugDescription)
     }
-    func testSaveTransferThroughFiles() {
+    func testZSaveTransferThroughFiles() {
         launchField("transfer")
         button("Pause"); button("Save transfer"); importFile("June")
         pressStart(); button("PC"); button("Withdraw member"); heading("Withdraw")
@@ -226,7 +237,10 @@ final class RetoldUITests: XCTestCase {
         button("Pause"); button("Save transfer")
         XCTAssertTrue(app.buttons["Export updated copy"].waitForExistence(timeout: 5))
         photo("cartridge")
-        button("Export updated copy"); button("Save")
+        button("Export updated copy")
+        XCTAssertTrue(app.buttons["Save"].firstMatch.waitForExistence(timeout: 25), app.debugDescription)
+        photo("export")
+        button("Save")
         XCTAssertTrue(app.buttons["Import save"].waitForExistence(timeout: 8))
         importFile("Red-copy")
         pressStart(); button("Party"); heading("Party")

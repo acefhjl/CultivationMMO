@@ -35,7 +35,7 @@ jobs:
     needs: checks
     # The simulator runs natively on the host. Device archives stay arm64.
     runs-on: macos-26-intel
-    timeout-minutes: 48
+    timeout-minutes: 57
     steps:
       - uses: actions/checkout@v4
 
@@ -111,8 +111,11 @@ jobs:
         timeout-minutes: 14
         run: bash native/ios/check-simulator.sh warm
       - name: Exercise touch controls, save files, menus, battles and settings
-        timeout-minutes: 20
+        timeout-minutes: 33
         run: bash native/ios/check-simulator.sh test
+      - name: Export UI test pictures
+        if: always()
+        run: bash native/ios/check-simulator.sh pictures
       - uses: actions/upload-artifact@v4
         if: always()
         with:

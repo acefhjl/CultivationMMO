@@ -58,17 +58,22 @@ xcodegen generate
 xcodebuild -project Retold.xcodeproj -scheme Retold -configuration Debug -destination "generic/platform=iOS Simulator" -sdk iphonesimulator ARCHS="$arch" -derivedDataPath build/Sim CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- build-for-testing 2>&1 | tee build/compile.log | grep -Ei 'error:|failed|succeeded|warning:'
 exit 0
 fi
+if [[ ${1:-} == pictures && ! -e build/device ]]; then exit 0; fi
 phone=$(cat build/device)
 if [[ ${1:-} == warm ]]; then
 xcrun simctl bootstatus "$phone" -b
 xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3
 exit 0
 fi
+if [[ ${1:-} == test ]]; then
 status=0
 # Run the exact UI test bundle just compiled for this host.
 testplan=$(find build/Sim/Build/Products -name '*.xctestrun' -print | head -1)
 test -n "$testplan"
 xcodebuild -xctestrun "$testplan" -destination "platform=iOS Simulator,id=$phone" -destination-timeout 120 -resultBundlePath build/Tests.xcresult -parallel-testing-enabled NO -maximum-test-execution-time-allowance 420 -test-timeouts-enabled YES test-without-building 2>&1 | tee build/simulator.log | grep -Ei 'error:|test case|test suite|failed|build succeeded|testing started|warning:|test succeeded' || status=$?
+exit "$status"
+fi
+if [[ ${1:-} != pictures ]]; then exit 2; fi
 if [ -d build/Tests.xcresult ]; then
     xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/export
     python3 - <<'PY'
@@ -82,7 +87,6 @@ for test in json.loads((out/'manifest.json').read_text()):
   elif f.suffix.lower() in ['.png','.jpeg','.jpg']:shutil.copy(f,pictures/f.name)
 PY
 fi
-if [[ $status -ne 0 ]]; then
+if ! grep -q 'TEST SUCCEEDED' build/simulator.log; then
   xcrun simctl io "$phone" screenshot --type=png build/pictures/last.png || true
 fi
-exit "$status"
