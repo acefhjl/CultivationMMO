@@ -104,7 +104,13 @@ impl Book<'_> {
     }
     pub fn stock(self, p: P) -> Vec<u8> {
         let mut ids = Vec::new();
-        if p.addr < 0x4000 && self.rom.byte(p) == 0xfe {
+        // The store lists start with a command and a counted list, then FF.
+        let range = if self.yellow() {
+            0x233b..0x23e5
+        } else {
+            0x2442..0x24ea
+        };
+        if p.addr < 0x4000 && (self.rom.byte(p) == 0xfe || range.contains(&p.addr)) {
             for i in 0..self.rom.byte(p.offset(1)).min(32) {
                 let item = self.rom.byte(p.offset(2 + i as u16));
                 if item == 255 {

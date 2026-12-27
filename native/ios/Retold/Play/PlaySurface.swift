@@ -15,6 +15,7 @@ final class PlaySurface: UIView {
     private var revision: UInt32?
     private var history: [Data] = []
     private var historyTick = 0
+    private var fieldVisible = false
     private let sound = PlayAudio()
     private var pendingTouches: Pad = []
     private var inBattle = false
@@ -63,6 +64,7 @@ final class PlaySurface: UIView {
             revision = session.revision
             inBattle = snapshot.foe != nil
             let overlay = snapshot.mode != "Field" || !snapshot.log.isEmpty
+            fieldVisible = !overlay
             if overlay { controls.releaseAll(); pendingTouches = [] }
             onPanel?(overlay ? snapshot : nil)
         }
@@ -233,7 +235,7 @@ final class PlaySurface: UIView {
         while carry >= frame && steps < 4 {
             session.step(buttons: buttons.union(pendingTouches).rawValue)
             pendingTouches = []
-            if session.active {
+            if session.active && fieldVisible {
                 historyTick += 1
                 if historyTick >= 30 {
                     historyTick = 0
@@ -245,7 +247,7 @@ final class PlaySurface: UIView {
             steps += 1
         }
         if carry > frame { carry = 0 }
-        if steps > 0 { updatePanel(); draw() }
+        if steps > 0 { updatePanel(); if fieldVisible { draw() } }
         if now - lastSave > 10 {
             lastSave = now
             saveNow()

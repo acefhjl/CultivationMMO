@@ -82,7 +82,7 @@ impl Game {
     }
     pub(super) fn stepped(&mut self, before: (u8, i32, i32), can_encounter: bool) {
         self.journey.steps = self.journey.steps.saturating_add(1);
-        if self.journey.steps % 128 == 0 {
+        if self.journey.steps.is_multiple_of(128) {
             self.journey.bond = self.journey.bond.saturating_add(1);
         }
         if before.0 == self.map_id() {
@@ -138,8 +138,7 @@ impl Game {
                     } else {
                         vec![Member::new(&c, class, number)]
                     };
-                    if !foes.is_empty() && foes.iter().all(Member::valid) && !self.journey.party.is_empty()
-                    {
+                    if !foes.is_empty() && foes.iter().all(Member::valid) && !self.journey.party.is_empty() {
                         self.engage(foes, (class > 200).then_some(key));
                         return;
                     }
@@ -147,7 +146,13 @@ impl Game {
                 _ => {}
             }
             if let Some(p) = data::text_pointer(&self.rom, &self.ow.map.header, text) {
-                let stock = c.stock(p);
+                let mut stock = c.stock(p);
+                // The first shop can point to a quest dialogue rather than its
+                // inventory even after the initial visit. The list is separate.
+                if stock.is_empty() && self.map_name() == "VIRIDIAN_MART" && n.index == 1 {
+                    let clerk = if self.id == GameId::Yellow { 0x233b } else { 0x2442 };
+                    stock = c.stock(crate::rom::FarPtr::new(0, clerk));
+                }
                 if !stock.is_empty() {
                     self.ui.stock = stock;
                     self.ui.goto(Page::Shop);

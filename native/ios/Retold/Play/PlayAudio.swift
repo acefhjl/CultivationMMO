@@ -1,7 +1,7 @@
 import AVFoundation
 
 /// Procedural sounds, not samples or sequences from any existing game. Each
-/// area has its own little six-pulse texture. Build its loop only on change.
+/// area has its own little twelve-pulse texture. Build its loop only on change.
 @MainActor
 final class PlayAudio {
     private let engine = AVAudioEngine()
@@ -61,7 +61,13 @@ final class PlayAudio {
         var phase = 0.0
         for i in 0..<count {
             let t = Double(i)/Double(count)
-            let hz = [0, 790 - 410*t, 200 + 95*sin(11*t), 480*exp(-3*t), 430 + 660*t][Int(id)]
+            let hz: Double
+            switch id {
+            case 1: hz = 790 - 410*t
+            case 2: hz = 200 + 95*sin(11*t)
+            case 3: hz = 480*exp(-3*t)
+            default: hz = 430 + 660*t
+            }
             phase += hz * .pi / 12000
             let tone = sin(phase) + (id == 3 ? 0.44*sin(phase*3.83) : 0.19*sin(2*phase))
             x[i] = Float(0.30 * tone * min(1,t*40) * (1-t) * (1-t))

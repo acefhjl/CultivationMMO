@@ -15,7 +15,7 @@ on:
 # One build at a time; a second push waits instead of cancelling the running one.
 concurrency:
   group: ios-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
 
   ipa:
     needs: checks
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -92,17 +92,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  simulator:
-    needs: checks
-    runs-on: macos-26
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
       - name: Run iPhone UI tests with an original test field
-        run: |
-          export HOMEBREW_NO_AUTO_UPDATE=1
-          command -v xcodegen || brew install xcodegen
-          bash native/ios/check-simulator.sh
+        run: bash native/ios/check-simulator.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

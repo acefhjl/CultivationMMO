@@ -16,7 +16,7 @@ final class RetoldUITests: XCTestCase {
     func button(_ name: String) {
         let b = app.buttons[name].firstMatch
         XCTAssertTrue(b.waitForExistence(timeout: 8), "Missing \(name): \(app.debugDescription)")
-        if !b.isHittable { app.swipeUp() }
+        if !b.isHittable { app.swipeUp(); Thread.sleep(forTimeInterval: 0.35) }
         b.tap()
     }
     func heading(_ name: String) {
@@ -38,9 +38,9 @@ final class RetoldUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
         photo("settings")
         let voxel = app.switches["Voxel terrain"].firstMatch
-        if !voxel.isHittable {app.swipeUp()}
+        if !voxel.isHittable {app.swipeUp(); Thread.sleep(forTimeInterval: 0.5)}
         XCTAssertTrue(voxel.waitForExistence(timeout: 5))
-        if voxel.value as? String != "1" { voxel.tap() }
+        if voxel.value as? String != "1" { voxel.switches.firstMatch.exists ? voxel.switches.firstMatch.tap() : voxel.tap() }
         XCTAssertTrue(app.sliders["Camera tilt"].waitForExistence(timeout: 4))
         button("Done")
         XCTAssertTrue(app.navigationBars["Retold"].waitForExistence(timeout: 5))

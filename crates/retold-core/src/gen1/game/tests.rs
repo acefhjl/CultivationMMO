@@ -463,3 +463,243 @@ fn grass_checks_cover_side_approach_old_boundaries_and_ordinary_floor() {
         assert!(g.ow.player.step.is_some());
     }
 }
+
+fn snapshot(g: &Game) -> serde_json::Value {
+    serde_json::from_slice(&g.ui_json()).unwrap()
+}
+fn select(g: &mut Game, title: &str) {
+    let panel = snapshot(g);
+    let i = panel["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|r| r["title"] == title)
+        .unwrap_or_else(|| panic!("{title} missing in {panel}"));
+    g.choose(i);
+}
+fn travel(g: &mut Game, b: B) {
+    g.step(b);
+    for _ in 0..16 {
+        g.step(B::empty());
+    }
+}
+
+#[test]
+fn profile_save_and_storage_use_the_same_data_across_sessions() {
+    for id in 1..=3 {
+        let mut g = fixture::demo(id);
+        g.show_title(false);
+        assert!(!g.playing());
+        select(&mut g, "New game");
+        assert!(snapshot(&g)["body"].as_str().unwrap().contains("expedition"));
+        select(&mut g, "Choose names");
+        assert!(!g.profile("", "Test", 0));
+        assert!(!g.profile("TOOLONG8", "Test", 0));
+        assert!(g.profile("May", "Rin", 0));
+        assert!(g.playing());
+        assert!(g.journey.party.is_empty());
+        tap(&mut g, B::START);
+        select(&mut g, "PC");
+        select(&mut g, "Withdraw item");
+        select(&mut g, "Tonic");
+        assert_eq!(g.journey.bag, [(20, 1)]);
+        assert!(g.journey.stored.is_empty());
+        g.back();
+        tap(&mut g, B::A);
+        assert!(snapshot(&g)["log"][0].as_str().unwrap().contains("Tonic"));
+        g.choose(0);
+        assert_eq!(g.journey.bag, [(20, 2)]);
+        travel(&mut g, B::RIGHT);
+        assert_eq!(g.ow.player.x, 4);
+        tap(&mut g, B::A | B::RIGHT);
+        select(&mut g, "Buy");
+        select(&mut g, "Capsule");
+        g.choose(0);
+        assert_eq!(g.journey.cash, 2800);
+        g.back();
+        select(&mut g, "Sell");
+        select(&mut g, "Tonic");
+        g.choose(0);
+        assert_eq!(g.journey.cash, 2900);
+        g.back();
+        g.back();
+        tap(&mut g, B::START);
+        select(&mut g, "Save");
+        select(&mut g, "Confirm");
+        assert_eq!(g.request(), 1);
+        let data = g.save();
+        g.io_result(1, true);
+        g.choose(0);
+        select(&mut g, "Save editor");
+        assert!(g.profile("Foo", "Bar", 150));
+        let mut h = fixture::demo(id);
+        assert!(h.load(&data));
+        assert_eq!(h.journey.cash, 2900);
+        assert_eq!(&h.journey.player, "May");
+        assert_eq!(&h.journey.rival, "Rin");
+        assert_eq!(h.journey.bag, [(20, 1), (4, 1)]);
+        assert_eq!(h.ow.player.x, 4);
+        assert!(!h.ow.npcs.iter().any(|n| n.index == 1));
+        assert_eq!(data, h.save());
+        for i in 0..data.len() {
+            let mut bad = data.clone();
+            bad[i] ^= 0x20;
+            assert!(!h.load(&bad), "unexpected byte accepted at {i}");
+        }
+        assert_eq!(data, h.save());
+        assert!(!fixture::demo(id % 3 + 1).load(&data));
+    }
+}
+#[test]
+fn wild_battle_resume_catch_party_and_dex_are_connected() {
+    for id in 1..=3 {
+        let mut g = fixture::demo(id);
+        g.options.encounter_rate = 200;
+        for b in [B::DOWN, B::RIGHT, B::RIGHT, B::RIGHT] {
+            travel(&mut g, b);
+        }
+        assert_eq!(g.ui.page, ui::Page::Battle);
+        assert_eq!(snapshot(&g)["foe"]["title"], "MOSS");
+        let state = g.save();
+        let mut h = fixture::demo(id);
+        assert!(h.load(&state));
+        for game in [&mut g, &mut h] {
+            select(game, "Fight");
+            select(game, "Boost");
+            game.choose(0);
+            assert_eq!(game.journey.party[0].pp[1], 11);
+        }
+        assert_eq!(h.save(), g.save());
+        select(&mut g, "Bag");
+        g.choose(1);
+        assert_eq!(g.ui.page, ui::Page::Field);
+        assert_eq!(g.journey.party.len(), 2);
+        assert_eq!(g.journey.bag, [(4, 3)]);
+        g.choose(0);
+        tap(&mut g, B::START);
+        select(&mut g, "Pokédex");
+        select(&mut g, "MOSS");
+        assert!(snapshot(&g)["body"].as_str().unwrap().contains("Owned"));
+        g.back();
+        g.back();
+        select(&mut g, "PC");
+        select(&mut g, "Deposit member");
+        select(&mut g, "MOSS");
+        assert_eq!(g.journey.boxed.len(), 1);
+        select(&mut g, "Withdraw member");
+        select(&mut g, "MOSS");
+        assert!(g.journey.boxed.is_empty());
+    }
+}
+#[test]
+fn trainer_team_and_defeat_flags_survive_resume() {
+    let mut g = fixture::demo(1);
+    g.ow.player.x = 5;
+    g.ow.player.y = 8;
+    g.ow.player.facing = Dir::Down;
+    tap(&mut g, B::A);
+    assert_eq!(g.journey.battle.as_ref().unwrap().foes.len(), 2);
+    assert_eq!(snapshot(&g)["rows"].as_array().unwrap().len(), 3);
+    g.journey.party[0].stats[1] = 200;
+    g.journey.party[0].stats[3] = 200;
+    for _ in 0..8 {
+        if g.journey.battle.is_none() {
+            break;
+        }
+        select(&mut g, "Fight");
+        select(&mut g, "Pulse");
+        g.choose(0);
+    }
+    assert!(g.journey.beaten.contains(&(38, 3)));
+    let data = g.save();
+    assert!(g.load(&data));
+    tap(&mut g, B::A);
+    assert!(g.journey.battle.is_none());
+}
+#[test]
+fn companion_uses_previous_tile_without_blocking_and_camera_does_not_change_state() {
+    let mut g = fixture::demo(3);
+    travel(&mut g, B::LEFT);
+    let buddy = g.companion().unwrap();
+    assert_eq!((buddy.x, buddy.y), (3, 6));
+    tap(&mut g, B::A | B::RIGHT);
+    assert!(g.ui.log[0].contains("curious"));
+    g.choose(0);
+    g.journey.bond = 206;
+    tap(&mut g, B::A);
+    assert!(g.ui.log[0].contains("joy"));
+    g.choose(0);
+    travel(&mut g, B::RIGHT);
+    assert_eq!(g.ow.player.x, 3);
+    let state = g.save();
+    let old = g.frame.pixels.clone();
+    g.options.camera.voxel = true;
+    g.options.camera.tilt = 50;
+    g.render();
+    assert_ne!(g.frame.pixels, old);
+    assert_eq!(state, g.save());
+    g.options.companion = false;
+    assert!(g.companion().is_none());
+}
+
+#[test]
+fn old_partner_save_migrates_without_losing_location_or_inventory() {
+    for (id, dex) in [(1, 1), (2, 1), (3, 25)] {
+        let mut g = fixture::demo(id);
+        let old = [b'R', b'T', b'L', b'D', 2, id, 38, 4, 0, 6, 0, 1, 0, dex];
+        assert!(g.load(&old));
+        assert_eq!((g.map_id(), g.ow.player.x, g.ow.player.y), (38, 4, 6));
+        assert_eq!(g.journey.party.len(), 1);
+        assert_eq!(g.journey.party[0].level, 5);
+        g.show_title(true);
+        assert!(!g.playing());
+        tap(&mut g, B::A);
+        assert!(g.playing());
+        let checkpoint = g.save();
+        tap(&mut g, B::START);
+        tap(&mut g, B::DOWN);
+        tap(&mut g, B::A);
+        assert_eq!(snapshot(&g)["title"], "Bag");
+        assert_eq!(checkpoint, g.save());
+        tap(&mut g, B::B);
+        tap(&mut g, B::B);
+        tap(&mut g, B::SELECT);
+        assert_eq!(g.request(), 1);
+        assert_eq!(g.request(), 0);
+        g.io_result(1, false);
+        assert!(snapshot(&g)["log"][0].as_str().unwrap().contains("Could not"));
+        assert!(g.load(&checkpoint));
+        assert_eq!(g.save(), checkpoint);
+    }
+}
+#[test]
+fn bag_and_healing_change_only_the_chosen_party_member() {
+    let mut g = fixture::demo(1);
+    let c = catalog::Book {
+        rom: &g.rom,
+        id: g.id,
+    };
+    let mut second = crate::battle::Member::new(&c, 2, 9);
+    second.hp = 1;
+    second.status = 8;
+    g.journey.register(&c, second);
+    g.journey.bag.push((20, 1));
+    tap(&mut g, B::START);
+    select(&mut g, "Bag");
+    select(&mut g, "Tonic");
+    select(&mut g, "EMBER");
+    assert_eq!(g.journey.bag.last(), Some(&(20, 1)));
+    g.choose(0);
+    select(&mut g, "MOSS");
+    assert_eq!(g.journey.party[1].hp, 21);
+    assert_eq!(g.journey.bag.len(), 2);
+    g.choose(0);
+    g.back();
+    g.back();
+    g.ui.goto(ui::Page::Heal);
+    select(&mut g, "Restore party");
+    for m in &g.journey.party {
+        assert_eq!(m.hp, m.stats[0]);
+        assert_eq!(m.status, 0);
+    }
+}

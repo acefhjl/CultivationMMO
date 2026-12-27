@@ -77,19 +77,14 @@ struct PlayView: View {
     private func start() {
         guard surface.session == nil else { return }
         let candidate: Session?
-        var demo = false
+        let demo: Bool
         #if DEBUG && targetEnvironment(simulator)
         demo = ProcessInfo.processInfo.arguments.contains("-retoldField")
+        candidate = demo ? Session(fixture: game) : Cartridges.shared.cartridge(game).flatMap { Session(game: game, cartridge: $0) }
+        #else
+        demo = false
+        candidate = Cartridges.shared.cartridge(game).flatMap { Session(game: game, cartridge: $0) }
         #endif
-        if demo {
-            #if DEBUG && targetEnvironment(simulator)
-            candidate = Session(fixture: game)
-            #else
-            candidate = nil
-            #endif
-        } else {
-            candidate = Cartridges.shared.cartridge(game).flatMap { Session(game: game, cartridge: $0) }
-        }
         guard let session = candidate else {
             failed = "Couldn't start \(game.name). Your save has not been changed."
             return

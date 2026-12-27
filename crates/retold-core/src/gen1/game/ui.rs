@@ -250,40 +250,247 @@ impl Game {
             p.foe = b.foes.first().map(|m| Panel::member(&c, m));
             p.lead = j.party.first().map(|m| Panel::member(&c, m));
         }
-        p.title=match u.page{
-            Field=>unreachable!(),
-            Title=>{p.subtitle=self.id.name().into();if u.loaded{p.row("Continue",format!("{}  ·  {time}",j.player),"play.fill");}p.row("New game",if u.loaded{"Confirm before replacing resume"}else{"Begin your journey"},"sparkles");"Retold"}
-            Intro=>{p.subtitle="NEW GAME".into();p.body=c.speech()[..5].iter().map(|&x|speech(text::decode(&self.rom,x,&self.names()))).filter(|s|!s.is_empty()).collect::<Vec<_>>().join("\n\n");p.row("Choose names","","arrow.right");"Introduction"}
-            Name=>{p.subtitle=if u.loaded{"Replaces auto-resume only"}else{"Up to 7 characters each"}.into();"Choose names"}
-            Editor=>{p.subtitle="Edit this session".into();"Save editor"}
-            Start=>{
-                p.subtitle=place;
-                for (s,t,i) in [("Party",format!("{} / 6",j.party.len()),"person.2.fill"),("Bag",format!("{} / 20",j.bag.len()),"bag.fill"),("Pokédex",format!("{} seen",j.seen.len()),"book.closed.fill"),("Trainer card",j.player.clone(),"person.text.rectangle.fill"),("Save",time,"square.and.arrow.down"),("Load save",String::new(),"arrow.clockwise"),("Rewind",String::new(),"gobackward.5"),("Save editor",String::new(),"slider.horizontal.3")] {p.row(s,t,i);}
-                if self.has_terminal(){p.row("PC","Storage","desktopcomputer");}p.row("Return to game","","arrow.uturn.left");"Menu"
+        let title = match u.page {
+            Field => unreachable!(),
+            Title => {
+                p.subtitle = self.id.name().into();
+                if u.loaded {
+                    p.row("Continue", format!("{}  ·  {time}", j.player), "play.fill");
+                }
+                p.row(
+                    "New game",
+                    if u.loaded {
+                        "Confirm before replacing resume"
+                    } else {
+                        "Begin your journey"
+                    },
+                    "sparkles",
+                );
+                "Retold"
             }
-            Card=>{p.subtitle=j.player.clone();p.body=format!("Rival      {}\n\n{}\n\nBadges    {} / 8\n\nSteps      {}\n\nPlayed    {time}\n\n{place}",j.rival,money,j.badges.count_ones(),j.steps);"Trainer card"}
-            Party|Deposit|Withdraw|Swap|Target(_)=>{
-                let members=if u.page==Withdraw{&j.boxed}else{&j.party};
-                p.rows=members.iter().map(|m|Panel::member(&c,m)).collect();
-                if members.is_empty(){p.body=if u.page==Withdraw{"No one in storage yet."}else{"Your party is empty."}.into();}
-                match u.page{Deposit=>"Deposit",Withdraw=>"Withdraw",Swap=>"Switch lead",Target(_)=>"Use on",_=>"Party"}
+            Intro => {
+                p.subtitle = "NEW GAME".into();
+                p.body = c.speech()[..5]
+                    .iter()
+                    .map(|&x| speech(text::decode(&self.rom, x, &self.names())))
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                p.row("Choose names", "", "arrow.right");
+                "Introduction"
             }
-            Member(i)=>{if let Some(m)=j.party.get(i){let [hp,atk,def,speed,special]=m.stats;p.subtitle=c.name(m.species);
-                p.body=format!("Level {}    HP {} / {hp}\nAttack {atk}    Defense {def}\nSpeed {speed}    Special {special}\n{} XP",m.level,m.hp,m.xp);
-                for (id,pp) in m.moves.into_iter().zip(m.pp){if id!=0{p.body.push_str(&format!("\n{}    {pp} PP",c.skill_name(id)));}}
-                if i>0&&m.hp>0{p.row("Make lead","","arrow.up.circle");}}
-                "Summary"}
-            Index=>{p.subtitle=format!("{} seen  ·  {} owned",j.seen.len(),j.owned.len());for &d in &j.seen {if let Some(idx)=c.index(d){p.row(c.name(idx),format!("No. {d:03}"),if j.owned.contains(&d){"checkmark.circle.fill"}else{"eye"});}}if p.rows.is_empty(){p.body="Meet a creature to add an entry.".into();}"Pokédex"}
-            Record(d)=>{if let Some(idx)=c.index(d){p.subtitle=format!("No. {d:03}  ·  {}",c.name(idx));p.body=if j.owned.contains(&d){let [h,a,b,s,t]=c.species(idx).stats;format!("Owned\n\nBase HP  {h}\nAttack  {a}\nDefense  {b}\nSpeed  {s}\nSpecial  {t}")}else{"Seen, not caught yet.".into()};}"Pokédex"}
-            Bag|Store|Retrieve|Sell=>{p.subtitle=money;let items=if u.page==Retrieve{&j.stored}else{&j.bag};for &(item,n) in items {p.row(c.item(item),if u.page==Sell{format!("{n}  ·  {} each",c.price(item)/2)}else{format!("× {n}")},"cube.fill");}if items.is_empty(){p.body="Nothing here yet.".into();}match u.page{Sell=>"Sell one",Store=>"Store item",Retrieve=>"Get item",_=>"Bag"}}
-            Storage=>{p.row("Withdraw item",format!("{} stored",j.stored.len()),"tray.and.arrow.down");p.row("Deposit item",format!("{} in bag",j.bag.len()),"tray.and.arrow.up");p.row("Withdraw member",format!("{} stored",j.boxed.len()),"person.badge.plus");p.row("Deposit member",format!("{} in party",j.party.len()),"person.badge.minus");"PC storage"}
-            Shop=>{p.subtitle=money;p.row("Buy","","basket.fill");p.row("Sell","","tag.fill");"Mart"}
-            Buy=>{p.subtitle=money;for &item in &u.stock {p.row(c.item(item),format!("{} each",c.price(item)),"basket.fill");}"Buy one"}
-            Heal=>{p.row("Restore party","HP, status and PP","cross.case.fill");"Care center"}
-            Battle=>{p.row("Fight","","bolt.fill");p.row("Bag","","bag.fill");p.row("Switch","","arrow.left.arrow.right");if j.opponent.is_none(){p.row("Run","","figure.run");"Wild encounter"}else{"Trainer battle"}}
-            Skills=>{if let Some(m)=j.party.first(){for (id,pp) in m.moves.into_iter().zip(m.pp){if id!=0{p.row(c.skill_name(id),format!("{pp} PP"),"bolt.fill");}}}if p.rows.is_empty(){p.row("Last resort","Recoil","bolt");}"Fight"}
-            Save|Load|Rewind=>{p.body=match u.page{Save=>"Replace your manual save? Auto-resume stays separate.",Load=>"Replace this session with your manual save?",_=>"Go back about five seconds?"}.into();p.row("Confirm","","checkmark");p.row("Cancel","","xmark");match u.page{Save=>"Save game",Load=>"Load save",_=>"Rewind"}}
-        }.into();
+            Name => {
+                p.subtitle = if u.loaded {
+                    "Replaces auto-resume only"
+                } else {
+                    "Up to 7 characters each"
+                }
+                .into();
+                "Choose names"
+            }
+            Editor => {
+                p.subtitle = "Edit this session".into();
+                "Save editor"
+            }
+            Start => {
+                p.subtitle = place;
+                for (s, t, i) in [
+                    ("Party", format!("{} / 6", j.party.len()), "person.2.fill"),
+                    ("Bag", format!("{} / 20", j.bag.len()), "bag.fill"),
+                    ("Pokédex", format!("{} seen", j.seen.len()), "book.closed.fill"),
+                    ("Trainer card", j.player.clone(), "person.text.rectangle.fill"),
+                    ("Save", time, "square.and.arrow.down"),
+                    ("Load save", String::new(), "arrow.clockwise"),
+                    ("Rewind", String::new(), "gobackward.5"),
+                    ("Save editor", String::new(), "slider.horizontal.3"),
+                ] {
+                    p.row(s, t, i);
+                }
+                if self.has_terminal() {
+                    p.row("PC", "Storage", "desktopcomputer");
+                }
+                p.row("Return to game", "", "arrow.uturn.left");
+                "Menu"
+            }
+            Card => {
+                p.subtitle = j.player.clone();
+                p.body=format!("Rival      {}\n\n{}\n\nBadges    {} / 8\n\nSteps      {}\n\nPlayed    {time}\n\n{place}",j.rival,money,j.badges.count_ones(),j.steps);
+                "Trainer card"
+            }
+            Party | Deposit | Withdraw | Swap | Target(_) => {
+                let members = if u.page == Withdraw { &j.boxed } else { &j.party };
+                p.rows = members.iter().map(|m| Panel::member(&c, m)).collect();
+                if members.is_empty() {
+                    p.body = if u.page == Withdraw {
+                        "No one in storage yet."
+                    } else {
+                        "Your party is empty."
+                    }
+                    .into();
+                }
+                match u.page {
+                    Deposit => "Deposit",
+                    Withdraw => "Withdraw",
+                    Swap => "Switch lead",
+                    Target(_) => "Use on",
+                    _ => "Party",
+                }
+            }
+            Member(i) => {
+                if let Some(m) = j.party.get(i) {
+                    let [hp, atk, def, speed, special] = m.stats;
+                    p.subtitle = c.name(m.species);
+                    p.body=format!("Level {}    HP {} / {hp}\nAttack {atk}    Defense {def}\nSpeed {speed}    Special {special}\n{} XP",m.level,m.hp,m.xp);
+                    for (id, pp) in m.moves.into_iter().zip(m.pp) {
+                        if id != 0 {
+                            p.body.push_str(&format!("\n{}    {pp} PP", c.skill_name(id)));
+                        }
+                    }
+                    if i > 0 && m.hp > 0 {
+                        p.row("Make lead", "", "arrow.up.circle");
+                    }
+                }
+                "Summary"
+            }
+            Index => {
+                p.subtitle = format!("{} seen  ·  {} owned", j.seen.len(), j.owned.len());
+                for &d in &j.seen {
+                    if let Some(idx) = c.index(d) {
+                        p.row(
+                            c.name(idx),
+                            format!("No. {d:03}"),
+                            if j.owned.contains(&d) {
+                                "checkmark.circle.fill"
+                            } else {
+                                "eye"
+                            },
+                        );
+                    }
+                }
+                if p.rows.is_empty() {
+                    p.body = "Meet a creature to add an entry.".into();
+                }
+                "Pokédex"
+            }
+            Record(d) => {
+                if let Some(idx) = c.index(d) {
+                    p.subtitle = format!("No. {d:03}  ·  {}", c.name(idx));
+                    p.body = if j.owned.contains(&d) {
+                        let [h, a, b, s, t] = c.species(idx).stats;
+                        format!(
+                            "Owned\n\nBase HP  {h}\nAttack  {a}\nDefense  {b}\nSpeed  {s}\nSpecial  {t}"
+                        )
+                    } else {
+                        "Seen, not caught yet.".into()
+                    };
+                }
+                "Pokédex"
+            }
+            Bag | Store | Retrieve | Sell => {
+                p.subtitle = money;
+                let items = if u.page == Retrieve { &j.stored } else { &j.bag };
+                for &(item, n) in items {
+                    p.row(
+                        c.item(item),
+                        if u.page == Sell {
+                            format!("{n}  ·  {} each", c.price(item) / 2)
+                        } else {
+                            format!("× {n}")
+                        },
+                        "cube.fill",
+                    );
+                }
+                if items.is_empty() {
+                    p.body = "Nothing here yet.".into();
+                }
+                match u.page {
+                    Sell => "Sell one",
+                    Store => "Store item",
+                    Retrieve => "Get item",
+                    _ => "Bag",
+                }
+            }
+            Storage => {
+                p.row(
+                    "Withdraw item",
+                    format!("{} stored", j.stored.len()),
+                    "tray.and.arrow.down",
+                );
+                p.row(
+                    "Deposit item",
+                    format!("{} in bag", j.bag.len()),
+                    "tray.and.arrow.up",
+                );
+                p.row(
+                    "Withdraw member",
+                    format!("{} stored", j.boxed.len()),
+                    "person.badge.plus",
+                );
+                p.row(
+                    "Deposit member",
+                    format!("{} in party", j.party.len()),
+                    "person.badge.minus",
+                );
+                "PC storage"
+            }
+            Shop => {
+                p.subtitle = money;
+                p.row("Buy", "", "basket.fill");
+                p.row("Sell", "", "tag.fill");
+                "Mart"
+            }
+            Buy => {
+                p.subtitle = money;
+                for &item in &u.stock {
+                    p.row(c.item(item), format!("{} each", c.price(item)), "basket.fill");
+                }
+                "Buy one"
+            }
+            Heal => {
+                p.row("Restore party", "HP, status and PP", "cross.case.fill");
+                "Care center"
+            }
+            Battle => {
+                p.row("Fight", "", "bolt.fill");
+                p.row("Bag", "", "bag.fill");
+                p.row("Switch", "", "arrow.left.arrow.right");
+                if j.opponent.is_none() {
+                    p.row("Run", "", "figure.run");
+                    "Wild encounter"
+                } else {
+                    "Trainer battle"
+                }
+            }
+            Skills => {
+                if let Some(m) = j.party.first() {
+                    for (id, pp) in m.moves.into_iter().zip(m.pp) {
+                        if id != 0 {
+                            p.row(c.skill_name(id), format!("{pp} PP"), "bolt.fill");
+                        }
+                    }
+                }
+                if p.rows.is_empty() {
+                    p.row("Last resort", "Recoil", "bolt");
+                }
+                "Fight"
+            }
+            Save | Load | Rewind => {
+                p.body = match u.page {
+                    Save => "Replace your manual save? Auto-resume stays separate.",
+                    Load => "Replace this session with your manual save?",
+                    _ => "Go back about five seconds?",
+                }
+                .into();
+                p.row("Confirm", "", "checkmark");
+                p.row("Cancel", "", "xmark");
+                match u.page {
+                    Save => "Save game",
+                    Load => "Load save",
+                    _ => "Rewind",
+                }
+            }
+        };
+        p.title = title.into();
         p
     }
     fn has_terminal(&self) -> bool {

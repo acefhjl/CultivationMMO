@@ -103,7 +103,11 @@ struct PanelView: View {
     }
     private func health(_ member: PlayPanel.Row, label: String, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack { Text(label).font(.caption2.monospaced().bold()).tracking(1).foregroundStyle(tint); Spacer(); Text(member.title).bold() }
+            HStack {
+                Text(label).font(.caption2.monospaced().bold()).tracking(1).foregroundStyle(tint)
+                Spacer()
+                Text(member.title).bold()
+            }
             ProgressView(value: member.health ?? 0).tint(tint)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.44 / Double(max(1,Settings.shared.battleSpeed))), value: member.health)
             Text(member.detail).font(.caption.monospaced()).foregroundStyle(.secondary)
