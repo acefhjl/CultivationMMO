@@ -194,38 +194,40 @@ final class RetoldUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Ripple' AND label CONTAINS 'Level 7' AND NOT (label CONTAINS 'Glide')")).firstMatch.exists, app.debugDescription)
         photo("trained")
     }
-    // Files can take a long time to start on a fresh simulator. Its title
-    // can match the Retold section header behind the sheet. Only tap a
-    // visible file/folder or control, never a hidden heading.
-    private func pickerItem(_ name: String) -> XCUIElement? {
-        let candidates = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label BEGINSWITH[c] %@ OR identifier BEGINSWITH[c] %@", name, name))
-        return candidates.allElementsBoundByIndex.first { item in
-            item.isHittable && item.elementType != .navigationBar && item.elementType != .application
-                && !(name == "Retold" && item.elementType == .staticText && item.frame.width > 300)
-        }
-    }
-    func importFile(_ name: String) {
+    // Files initially draws the previous directory contents before it has
+    // indexed new documents. Wait for both copies, then tap the icon, not
+    // the static filename label that can change as the grid refreshes.
+    func importFile(_ name: String, afterExport: Bool = false) {
         button("Import save")
-        let entry = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH[c] %@ OR identifier BEGINSWITH[c] %@", name, name)).firstMatch
-        if !entry.waitForExistence(timeout: 65) {
-            photo("files")
-            print("Files at open: \(app.debugDescription)")
-            if let browse = pickerItem("Browse") { browse.tap() }
-            if !entry.exists, let local = pickerItem("On My iPhone") { local.tap() }
-            if !entry.exists, let folder = pickerItem("Retold") { folder.tap() }
+        func file(_ filename: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(
+                format: "label BEGINSWITH[c] %@ OR identifier BEGINSWITH[c] %@", filename, filename
+            )).firstMatch
         }
-        XCTAssertTrue(entry.exists || entry.waitForExistence(timeout: 15),app.debugDescription)
-        if name == "Red-copy" {
+        let filename = name + ".sav"
+        let entry = file(filename)
+        XCTAssertTrue(entry.waitForExistence(timeout: 75), app.debugDescription)
+        if afterExport {
             for expected in ["June.sav", "Red-copy.sav", "Red-copy-2.sav"] {
-                XCTAssertTrue(app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@", expected)).firstMatch.exists, app.debugDescription)
+                XCTAssertTrue(file(expected).waitForExistence(timeout: 45), app.debugDescription)
             }
-            photo("copies")
-        } else { photo("picker") }
-        guard let item = pickerItem(name + ".sav") else { XCTFail("Not a visible file: \(app.debugDescription)"); return }
-        item.tap()
-        if let open = pickerItem("Open"), open.isEnabled { open.tap() }
-        button("Replace auto-resume")
+        }
+        photo(afterExport ? "copies" : "picker")
+        let confirm = app.buttons["Replace auto-resume"].firstMatch
+        for _ in 0..<2 {
+            if confirm.exists { break }
+            let named = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@ OR identifier BEGINSWITH[c] %@", filename, filename)).firstMatch
+            let cell = named.exists ? named : app.cells.containing(.staticText, identifier: filename).firstMatch
+            XCTAssertTrue(cell.waitForExistence(timeout: 12), app.debugDescription)
+            let isGrid = cell.frame.height > 110
+            cell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: isGrid ? 0.24 : 0.5)).tap()
+            if confirm.waitForExistence(timeout: 12) { break }
+            let open = app.buttons["Open"].firstMatch
+            if open.exists && open.isHittable && open.isEnabled { open.tap(); break }
+            if !entry.exists { break }
+        }
+        XCTAssertTrue(confirm.waitForExistence(timeout: 25), app.debugDescription)
+        confirm.tap()
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 12),app.debugDescription)
     }
     func testZSaveTransferThroughFiles() {
@@ -249,12 +251,12 @@ final class RetoldUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["exported-Red-copy-2.sav"].waitForExistence(timeout: 12), app.debugDescription)
         // Prove the copy itself contains the changes by first returning to
         // the untouched source and verifying the original party order.
-        importFile("June")
+        importFile("June", afterExport: true)
         pressStart(); button("Party"); heading("Party")
         XCTAssertTrue(app.buttons["BIRCH"].frame.minY < app.buttons["PINE"].frame.minY)
         XCTAssertFalse(app.buttons["DAWN"].exists)
         button("Back"); button("Back"); button("Pause"); button("Save transfer")
-        importFile("Red-copy")
+        importFile("Red-copy", afterExport: true)
         pressStart(); button("Party"); heading("Party")
         XCTAssertEqual(app.buttons["PINE"].frame.minY < app.buttons["BIRCH"].frame.minY,true)
         XCTAssertTrue(app.buttons["DAWN"].exists); photo("restored")
