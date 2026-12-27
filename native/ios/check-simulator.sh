@@ -2,6 +2,14 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
+# rustc names the Intel simulator target differently. Keep Xcode, Rust and
+# the UI test host on the same architecture without changing the phone build.
+arch=$(uname -m)
+case "$arch" in
+    x86_64) target=x86_64-apple-ios ;;
+    arm64) target=aarch64-apple-ios-sim ;;
+    *) echo "Unexpected simulator host: $arch"; exit 1 ;;
+esac
 if [[ ${1:-} == boot ]]; then
 mkdir -p build
 phone=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; phones=[p for os,ps in json.load(sys.stdin)["devices"].items() if "iOS" in os for p in ps];print(next(p["udid"] for name in ["iPhone 16 Pro","iPhone 17 Pro","iPhone 17"] for p in phones if p["name"]==name))')
@@ -10,10 +18,10 @@ xcrun simctl boot "$phone" || true
 exit 0
 fi
 if [[ ${1:-} == build ]]; then
-rustup target add aarch64-apple-ios-sim
-cargo build --locked --target aarch64-apple-ios-sim --features simulator-fixture --release -p retold-ffi
+rustup target add "$target"
+cargo build --locked --target "$target" --features simulator-fixture --release -p retold-ffi
 mkdir -p build/lib build/pictures
-cp ../../target/aarch64-apple-ios-sim/release/libretold_ffi.a build/lib/
+cp "../../target/$target/release/libretold_ffi.a" build/lib/
 # Expose only the test app's Documents folder to the real Files provider.
 # No debug files or document-sharing settings in the signed device product.
 python3 - <<'PYDOCS'
@@ -24,7 +32,7 @@ p.write_text(s)
 PYDOCS
 xcodegen generate
 phone=$(cat build/device)
-xcodebuild -project Retold.xcodeproj -scheme Retold -configuration Debug -destination "platform=iOS Simulator,id=$phone" -sdk iphonesimulator -derivedDataPath build/Sim CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- build-for-testing 2>&1 | tee build/compile.log | grep -Ei 'error:|failed|succeeded|warning:'
+xcodebuild -project Retold.xcodeproj -scheme Retold -configuration Debug -destination "platform=iOS Simulator,id=$phone" -sdk iphonesimulator ARCHS="$arch" -derivedDataPath build/Sim CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- build-for-testing 2>&1 | tee build/compile.log | grep -Ei 'error:|failed|succeeded|warning:'
 exit 0
 fi
 phone=$(cat build/device)
@@ -34,7 +42,7 @@ xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --b
 exit 0
 fi
 status=0
-xcodebuild -project Retold.xcodeproj -scheme Retold -configuration Debug -destination "platform=iOS Simulator,id=$phone" -sdk iphonesimulator -derivedDataPath build/Sim -resultBundlePath build/Tests.xcresult -parallel-testing-enabled NO -maximum-test-execution-time-allowance 420 CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- -test-timeouts-enabled YES test-without-building 2>&1 | tee build/simulator.log | grep -Ei 'error:|test case|test suite|failed|build succeeded|testing started|warning:|test succeeded' || status=$?
+xcodebuild -project Retold.xcodeproj -scheme Retold -configuration Debug -destination "platform=iOS Simulator,id=$phone" -sdk iphonesimulator ARCHS="$arch" -derivedDataPath build/Sim -resultBundlePath build/Tests.xcresult -parallel-testing-enabled NO -maximum-test-execution-time-allowance 420 CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- -test-timeouts-enabled YES test-without-building 2>&1 | tee build/simulator.log | grep -Ei 'error:|test case|test suite|failed|build succeeded|testing started|warning:|test succeeded' || status=$?
 if [ -d build/Tests.xcresult ]; then
     xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/export
     python3 - <<'PY'

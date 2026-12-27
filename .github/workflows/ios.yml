@@ -33,7 +33,8 @@ jobs:
 
   ipa:
     needs: checks
-    runs-on: macos-26
+    # The simulator runs natively on the host. Device archives stay arm64.
+    runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -54,8 +55,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ios-cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ios-cargo-${{ runner.os }}-
+          key: ios-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ios-cargo-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build the .ipa
         env:
