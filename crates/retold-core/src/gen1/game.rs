@@ -240,6 +240,7 @@ impl Game {
             self.stepped(before, arrival, matches!(ev, Event::None));
             if self.journey.battle.is_none() && self.textbox.is_none() {
                 self.lab_rival();
+                self.route22_rival();
             }
         }
         match ev {

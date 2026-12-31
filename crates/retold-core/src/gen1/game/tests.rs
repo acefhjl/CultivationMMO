@@ -43,6 +43,7 @@ fn synthetic(id: GameId) -> Game {
         (12, 7, vec![]),
         (1, 6, vec![intro.question]),
         (42, 7, vec![intro.question]),
+        (33, 7, vec![intro.question, intro.question]),
     ]
     .into_iter()
     .enumerate()
@@ -54,7 +55,7 @@ fn synthetic(id: GameId) -> Game {
             lay.map_header_pointers.offset(2 * map as u16),
             &h.addr.to_le_bytes(),
         );
-        put(h, &[ts, 5, 6]);
+        put(h, &[ts, 5, if map == 33 { 40 } else { 6 }]); // Route 22 is wider
         for (field, delta) in [(3, 0x20), (5, 0x40), (10, 0x60)] {
             put(h.offset(field), &h.offset(delta).addr.to_le_bytes());
         }
@@ -173,6 +174,8 @@ fn synthetic(id: GameId) -> Game {
         (intro.mart_hello, "MartHello"),
         (intro.mart_parcel, "MartParcel"),
         (intro.mart_bye, "MartBye"),
+        (intro.r22_before, "Before"),
+        (intro.r22_after, "After"),
     ] {
         put(ptr, &message(value));
     }
@@ -187,7 +190,10 @@ fn synthetic(id: GameId) -> Game {
     put(Ptr::new(14, 0x4000), &[0, 1, 40, 0, 255, 30]);
     let teams = if yellow { 0x5dd1 } else { 0x5d3b };
     put(Ptr::new(14, teams).offset(2 * (225 - 201)), &[0, 0x6f]);
-    put(Ptr::new(14, 0x6f00), &[255, 5, 16, 0, 255, 5, 16, 0, 255, 5, 16, 0]);
+    put(
+        Ptr::new(14, 0x6f00),
+        &[255, 5, 16, 0, 255, 5, 16, 0, 255, 5, 16, 0, 255, 5, 16, 0, 255, 5, 16, 0, 255, 5, 16, 0],
+    );
     let mut g = Game::new(id, bytes).unwrap();
     g.options.text_speed = 0;
     g.options.walk_speed = 4;
@@ -1489,6 +1495,53 @@ fn viridian_mart_parcel_and_oaks_pokedex_scene_follow_the_cartridge_texts() {
             at(&mut g, 42, 3, 5);
             tap(&mut g, B::A);
             assert!(!g.carrying_parcel());
+        }
+    }
+}
+
+#[test]
+fn route22_rival_meets_you_on_the_way_north_and_leaves_when_beaten() {
+    for id in GAMES {
+        for dex in if id == GameId::Yellow { vec![25] } else { vec![1, 4, 7] } {
+            let mut g = synthetic(id);
+            g.progress = Progress::Partner(dex);
+            g.starter(dex);
+            // Before the Pokédex scene the rival is not waiting on Route 22.
+            assert!(g.debug_goto(33));
+            assert!(g.ow.npcs.iter().all(|n| n.index != 1));
+            g.journey.story |= super::journey::STORY_R22_RIVAL;
+            assert!(g.debug_goto(33));
+            assert!(g.ow.npcs.iter().any(|n| n.index == 1), "{id:?}: rival missing");
+            g.journey.party[0].moves[0] = 1;
+            g.journey.party[0].pp[0] = 30;
+            // Stepping onto the meeting row starts the battle.
+            g.ow.player.x = 29;
+            g.ow.player.y = 4;
+            g.ow.player.facing = Dir::Down;
+            travel(&mut g, B::DOWN);
+            assert_eq!((g.ow.player.x, g.ow.player.y), (29, 5));
+            see(&g, "Before");
+            finish(&mut g);
+            assert!(g.journey.battle.is_some(), "{id:?}: no Route 22 battle");
+            assert_eq!(g.journey.opponent, Some((33, 1)));
+            g.journey.party[0].stats[1] = 200;
+            g.journey.party[0].stats[3] = 200;
+            for _ in 0..30 {
+                if g.journey.battle.is_none() {
+                    break;
+                }
+                if !g.ui.log.is_empty() {
+                    g.choose(0);
+                }
+                select(&mut g, "Fight");
+                g.choose(0);
+            }
+            assert!(g.journey.battle.is_none());
+            assert!(g.journey.beaten.contains(&(33, 1)));
+            assert!(g.ui.log.iter().any(|l| l.contains("After")), "{:?}", g.ui.log);
+            assert!(g.ow.npcs.iter().all(|n| n.index != 1));
+            assert!(g.debug_goto(33));
+            assert!(g.ow.npcs.iter().all(|n| n.index != 1));
         }
     }
 }

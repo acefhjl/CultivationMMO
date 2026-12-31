@@ -50,6 +50,8 @@ INTRO = {
     'mart_hello': '_ViridianMartClerkYouCameFromPalletTownText',
     'mart_parcel': '_ViridianMartClerkParcelQuestText',
     'mart_bye': '_ViridianMartClerkSayHiToOakText',
+    'r22_before': '_Route22RivalBeforeBattleText1',
+    'r22_after': '_Route22RivalAfterBattleText1',
     'names': 'MonsterNames',
     'dex_order': 'PokedexOrder',
     'question': 'ViridianCityYoungster2Text',

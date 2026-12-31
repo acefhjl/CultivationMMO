@@ -16,6 +16,9 @@ installations are required. The Plan tab, not a successful package build, record
 - Versioned Retold saves, old resume migration, manual save, quick save, rewind, and
   profile editing. In battle, Saves (Start on a controller) opens quick save/load and
   undo for up to twelve actions in the current battle. A load starts a new undo list.
+- After the Pokédex scene the rival waits on Route 22; stepping onto the meeting row
+  starts that battle (the counter starter at level 8 and a level 9 Pidgey, or Spearow
+  and Eevee in Yellow). Winning makes him leave, and beating Brock clears the meeting.
 - The Viridian Mart clerk hands over Oak's parcel while the shop stays shut; talking
   to Oak in the lab plays the Pokédex hand-over scene and marks the Pokédex as received.
 - After choosing a starter, walking down to the lab's sixth row starts the rival's

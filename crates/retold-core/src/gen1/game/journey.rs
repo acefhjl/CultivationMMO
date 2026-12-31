@@ -67,6 +67,10 @@ impl Default for Journey {
 pub(super) const OAKS_PARCEL: u8 = 0x46;
 /// Bits in `Journey::story`.
 pub(super) const STORY_POKEDEX: u8 = 1;
+/// The rival waits on Route 22 for the first meeting there.
+pub(super) const STORY_R22_RIVAL: u8 = 2;
+/// Oak handed over five Poké Balls after that battle.
+pub(super) const STORY_OAK_BALLS: u8 = 4;
 
 pub(super) fn clean_name(name: &str) -> bool {
     (1..=7).contains(&name.len())
@@ -195,6 +199,7 @@ impl Game {
                 self.ow.npcs.retain(|n| n.index != key.1);
             }
         }
+        self.story_objects(map);
         self.ow.npcs.retain(|n| {
             !matches!(n.kind, data::ObjectKind::Item(_)) || !self.journey.picked.contains(&(map, n.index))
         });

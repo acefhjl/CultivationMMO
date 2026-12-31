@@ -1,6 +1,6 @@
 //! Field actions and turn-based encounters. The scene and party always share
 //! one state, including when a checkpoint is taken in the middle of a fight.
-use super::journey::STORY_POKEDEX;
+use super::journey::{STORY_POKEDEX, STORY_R22_RIVAL};
 use super::{catalog::Book, data, journey, text, ui::Page, Dir, Game, GameId};
 use crate::battle::{Action, Battle, Member, Outcome};
 use crate::gen1::world::{Npc, Step};
@@ -324,6 +324,9 @@ impl Game {
         let rival = self.lab_rival_key();
         let farewell = rival
             .map(|_| super::ui::speech(text::decode(&self.rom, self.intro().farewell, &self.names())));
+        let route22 = (self.map_name() == "ROUTE_22").then(|| (self.map_id(), 1));
+        let route22_line =
+            route22.map(|_| super::ui::speech(text::decode(&self.rom, self.intro().r22_after, &self.names())));
         let j = &mut self.journey;
         let Some(b) = j.battle.as_mut() else {
             return;
@@ -364,11 +367,21 @@ impl Game {
                                 log.push(line.clone());
                             }
                         }
+                        if Some(key) == route22 {
+                            self.ow.npcs.retain(|n| n.index != key.1);
+                            if let Some(line) = &route22_line {
+                                log.push(line.clone());
+                            }
+                        }
                     }
                     if let Some(bit) = badge {
                         if j.badges & (1 << bit) == 0 {
                             j.badges |= 1 << bit;
                             log.push(format!("{} Badge earned!", BADGES[bit]));
+                        }
+                        if bit == 0 {
+                            // Brock's badge clears the first Route 22 meeting.
+                            j.story &= !STORY_R22_RIVAL;
                         }
                     }
                 }

@@ -1,7 +1,7 @@
 //! Map dialogue and the first trip to the lab. All story text, names and
 //! actors come from the loaded cartridge; never execute a script as text.
 use super::messages::{self, Intro};
-use super::journey::{self, OAKS_PARCEL, STORY_POKEDEX};
+use super::journey::{self, OAKS_PARCEL, STORY_POKEDEX, STORY_R22_RIVAL};
 use super::{data, text, Dir, Game, GameId, Names, Rom, TextBox};
 use crate::battle::Member;
 use crate::gen1::{text::TextOp, world::Npc};
@@ -49,6 +49,7 @@ pub(super) enum After {
     Rival,
     Parcel,
     Pokedex,
+    R22Rival,
 }
 
 #[derive(Default)]
@@ -255,8 +256,72 @@ impl Game {
         if let Some(at) = self.journey.bag.iter().position(|&(id, _)| id == OAKS_PARCEL) {
             journey::take(&mut self.journey.bag, at);
         }
-        self.journey.story |= STORY_POKEDEX;
+        self.journey.story |= STORY_POKEDEX | STORY_R22_RIVAL;
         self.ui.sound = 4;
+    }
+
+    /// Toggleable objects the Kanto story shows or hides on a map.
+    pub(super) fn story_objects(&mut self, map: u8) {
+        if self.map_name() == "ROUTE_22" {
+            let waiting = self.journey.story & STORY_R22_RIVAL != 0
+                && !self.journey.beaten.contains(&(map, 1));
+            if waiting {
+                self.show_object(1);
+            } else {
+                self.ow.npcs.retain(|n| n.index != 1);
+            }
+        }
+        if self.map_name() == "VIRIDIAN_CITY" && self.journey.story & STORY_POKEDEX != 0 {
+            self.ow.npcs.retain(|n| n.index != 5);
+            self.show_object(7);
+        }
+    }
+
+    fn show_object(&mut self, index: u8) {
+        if self.ow.npcs.iter().any(|n| n.index == index) {
+            return;
+        }
+        let Some(object) = self.ow.map.objects.objects.iter().find(|o| o.index == index) else {
+            return;
+        };
+        self.ow.npcs.push(Npc::from_object(object));
+    }
+
+    /// After the Pokédex scene, reaching the meeting row on Route 22 starts the rival battle.
+    pub(super) fn route22_rival(&mut self) {
+        if self.map_name() != "ROUTE_22" || self.journey.story & STORY_R22_RIVAL == 0 {
+            return;
+        }
+        let (x, y) = (self.ow.player.x, self.ow.player.y);
+        if x != 29 || (y != 4 && y != 5) || self.journey.beaten.contains(&(self.map_id(), 1)) {
+            return;
+        }
+        let before = self.intro().r22_before;
+        self.show(self.words(&[before]).then(After::R22Rival));
+    }
+
+    fn route22_rival_battle(&mut self) {
+        let Progress::Partner(dex) = self.progress else {
+            return;
+        };
+        let key = (self.map_id(), 1);
+        if self.journey.beaten.contains(&key) {
+            return;
+        }
+        let number = if self.id == GameId::Yellow {
+            2
+        } else {
+            match dex {
+                4 => 4,
+                7 => 5,
+                _ => 6,
+            }
+        };
+        let foes = self.book().team(225, number);
+        if foes.is_empty() || !foes.iter().all(Member::valid) {
+            return;
+        }
+        self.engage(foes, Some(key));
     }
 
     pub(super) fn open_text(&mut self, id: u8) {
@@ -411,6 +476,7 @@ impl Game {
                 }
             }
             After::Pokedex => self.pokedex_delivered(),
+            After::R22Rival => self.route22_rival_battle(),
         }
     }
 
