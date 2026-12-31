@@ -23,7 +23,7 @@ pub(super) struct Journey {
     pub badges: u8,
     /// Story events that are not carried by the party, bag or badge bits.
     #[serde(default)]
-    pub story: u8,
+    pub story: u16,
     pub bond: u8,
     /// The tile last vacated by the player, in current map coordinates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -65,18 +65,23 @@ impl Default for Journey {
 }
 /// Oak's parcel, the item the Viridian Mart clerk hands over for him.
 pub(super) const OAKS_PARCEL: u8 = 0x46;
-/// Bits in `Journey::story`.
-pub(super) const STORY_POKEDEX: u8 = 1;
+/// Bits in `Journey::story`. Bit 7 and up record a badge shown at a checkpoint.
+pub(super) const STORY_POKEDEX: u16 = 1;
 /// The rival waits on Route 22 for the first meeting there.
-pub(super) const STORY_R22_RIVAL: u8 = 2;
+pub(super) const STORY_R22_RIVAL: u16 = 2;
 /// Oak handed over five Poké Balls after that battle.
-pub(super) const STORY_OAK_BALLS: u8 = 4;
+pub(super) const STORY_OAK_BALLS: u16 = 4;
 /// POKé BALL item number.
 pub(super) const POKE_BALL: u8 = 4;
 /// Yellow's old man has finished his catching demonstration.
-pub(super) const STORY_OLD_MAN: u8 = 8;
+pub(super) const STORY_OLD_MAN: u16 = 8;
 /// The old man's demonstration battle is in progress.
-pub(super) const STORY_DEMO: u8 = 16;
+pub(super) const STORY_DEMO: u16 = 16;
+/// Yellow's rival raised a Jolteon after the Route 22 battle.
+pub(super) const STORY_RIVAL_JOLTEON: u16 = 32;
+/// The Champion has been beaten.
+pub(super) const STORY_CHAMPION: u16 = 64;
+
 
 pub(super) fn clean_name(name: &str) -> bool {
     (1..=7).contains(&name.len())

@@ -2,8 +2,8 @@
 //! actors come from the loaded cartridge; never execute a script as text.
 use super::messages::{self, Intro};
 use super::journey::{
-    self, OAKS_PARCEL, POKE_BALL, STORY_DEMO, STORY_OAK_BALLS, STORY_OLD_MAN, STORY_POKEDEX,
-    STORY_R22_RIVAL,
+    self, OAKS_PARCEL, POKE_BALL, STORY_CHAMPION, STORY_DEMO, STORY_OAK_BALLS, STORY_OLD_MAN,
+    STORY_POKEDEX, STORY_R22_RIVAL, STORY_RIVAL_JOLTEON,
 };
 use super::{data, text, Dir, Game, GameId, Names, Rom, TextBox};
 use crate::battle::Member;
@@ -58,6 +58,7 @@ pub(super) enum After {
     OldManAsk,
     OldManAgain,
     OldManDemo,
+    Champion,
 }
 
 #[derive(Default)]
@@ -140,6 +141,14 @@ impl Game {
             player: &self.player_name,
             rival: &self.rival_name,
         }
+    }
+
+    fn words_with(&self, pages: &[FarPtr], word: &[u8]) -> Conversation {
+        let mut out = Conversation::default();
+        for &page in pages {
+            out.append(text::decode_with_word(&self.rom, page, &self.names(), word));
+        }
+        out
     }
 
     fn words(&self, pages: &[FarPtr]) -> Conversation {
@@ -390,6 +399,105 @@ impl Game {
         }
     }
 
+    /// The badge name the Route 23 guards print, read from the cartridge list.
+    pub(super) fn badge_text(&self, bit: usize) -> Vec<u8> {
+        let table = self.intro().badge_list;
+        if !(1..=7).contains(&bit) {
+            return Vec::new();
+        }
+        let at = FarPtr::new(table.bank, self.rom.word(table.offset(bit as u16 * 2 - 2)));
+        let mut name = Vec::new();
+        for i in 0..16 {
+            let c = self.rom.byte(at.offset(i));
+            if c == 0x50 {
+                break;
+            }
+            name.push(c);
+        }
+        name
+    }
+
+    /// Route 23's badge gates: each guard's row asks for one badge, once.
+    pub(super) fn route23_gate(&mut self) {
+        if self.map_name() != "ROUTE_23" {
+            return;
+        }
+        let rows = self.intro().guard_rows;
+        let y = self.ow.player.y;
+        let mut gate = None;
+        for i in 0..8u8 {
+            let row = self.rom.byte(rows.offset(u16::from(i)));
+            if row == 0xff {
+                break;
+            }
+            if i32::from(row) == y {
+                gate = Some(i as usize);
+                break;
+            }
+        }
+        let Some(i) = gate else {
+            return;
+        };
+        // Past the last gate the check does not apply on the way into Victory Road.
+        if i == 0 && self.ow.player.x >= 14 {
+            return;
+        }
+        let bit = 7 - i;
+        let passed = 1u16 << (7 + bit);
+        if self.journey.story & passed != 0 {
+            return;
+        }
+        let name = self.badge_text(bit);
+        let m = self.intro();
+        if self.journey.badges & (1 << bit) != 0 {
+            self.journey.story |= passed;
+            self.show(self.words_with(&[m.guard_ok], &name));
+        } else {
+            self.show(self.words_with(&[m.guard_deny], &name).then(After::PushDown));
+        }
+    }
+
+    /// Entering the Champion's room starts the last rival battle.
+    pub(super) fn champion(&mut self) {
+        if self.map_name() != "CHAMPIONS_ROOM" {
+            return;
+        }
+        let key = (self.map_id(), 1);
+        if self.journey.beaten.contains(&key) || self.journey.story & STORY_CHAMPION != 0 {
+            return;
+        }
+        let intro = self.intro().champion_intro;
+        self.show(self.words(&[intro]).then(After::Champion));
+    }
+
+    fn champion_battle(&mut self) {
+        let Progress::Partner(dex) = self.progress else {
+            return;
+        };
+        let key = (self.map_id(), 1);
+        if self.journey.beaten.contains(&key) {
+            return;
+        }
+        let number = if self.id == GameId::Yellow {
+            if self.journey.story & STORY_RIVAL_JOLTEON != 0 {
+                1
+            } else {
+                2
+            }
+        } else {
+            match dex {
+                4 => 1,
+                7 => 2,
+                _ => 3,
+            }
+        };
+        let foes = self.book().team(243, number);
+        if foes.is_empty() || !foes.iter().all(Member::valid) {
+            return;
+        }
+        self.engage(foes, Some(key));
+    }
+
     /// After the Pokédex scene, reaching the meeting row on Route 22 starts the rival battle.
     pub(super) fn route22_rival(&mut self) {
         if self.map_name() != "ROUTE_22" || self.journey.story & STORY_R22_RIVAL == 0 {
@@ -581,8 +689,12 @@ impl Game {
             After::Pokedex => self.pokedex_delivered(),
             After::R22Rival => self.route22_rival_battle(),
             After::PushDown => {
-                if self.map_name() == "VIRIDIAN_CITY" && (self.ow.player.x, self.ow.player.y) == (19, 9) {
+                let (x, y) = (self.ow.player.x, self.ow.player.y);
+                if self.map_name() == "VIRIDIAN_CITY" && (x, y) == (19, 9) {
                     self.ow.player.y = 10;
+                    self.ow.player.facing = Dir::Down;
+                } else if self.ow.map.inside(x, y + 1) && self.ow.map.passable(self.ow.map.step_tile(x, y + 1)) {
+                    self.ow.player.y = y + 1;
                     self.ow.player.facing = Dir::Down;
                 }
             }
@@ -599,6 +711,7 @@ impl Game {
                 }
             }
             After::OldManDemo => self.old_man_demo(),
+            After::Champion => self.champion_battle(),
             After::OakBalls => {
                 let mut got = 0;
                 while got < 5 && journey::add(&mut self.journey.bag, POKE_BALL, 20) {

@@ -1,6 +1,8 @@
 //! Field actions and turn-based encounters. The scene and party always share
 //! one state, including when a checkpoint is taken in the middle of a fight.
-use super::journey::{STORY_DEMO, STORY_OLD_MAN, STORY_POKEDEX, STORY_R22_RIVAL};
+use super::journey::{
+    STORY_CHAMPION, STORY_DEMO, STORY_OLD_MAN, STORY_POKEDEX, STORY_R22_RIVAL, STORY_RIVAL_JOLTEON,
+};
 use super::{catalog::Book, data, journey, text, ui::Page, Dir, Game, GameId};
 use crate::battle::{Action, Battle, Member, Outcome};
 use crate::gen1::world::{Npc, Step};
@@ -327,6 +329,9 @@ impl Game {
         let route22 = (self.map_name() == "ROUTE_22").then(|| (self.map_id(), 1));
         let route22_line =
             route22.map(|_| super::ui::speech(text::decode(&self.rom, self.intro().r22_after, &self.names())));
+        let champion = (self.map_name() == "CHAMPIONS_ROOM").then(|| (self.map_id(), 1));
+        let champion_line =
+            champion.map(|_| super::ui::speech(text::decode(&self.rom, self.intro().champion_after, &self.names())));
         let demo_text = if self.id == GameId::Yellow {
             &self.intro().losing_touch
         } else {
@@ -379,6 +384,15 @@ impl Game {
                         if Some(key) == route22 {
                             self.ow.npcs.retain(|n| n.index != key.1);
                             if let Some(line) = &route22_line {
+                                log.push(line.clone());
+                            }
+                            if self.id == GameId::Yellow {
+                                j.story |= STORY_RIVAL_JOLTEON;
+                            }
+                        }
+                        if Some(key) == champion {
+                            j.story |= STORY_CHAMPION;
+                            if let Some(line) = &champion_line {
                                 log.push(line.clone());
                             }
                         }

@@ -16,6 +16,15 @@ installations are required. The Plan tab, not a successful package build, record
 - Versioned Retold saves, old resume migration, manual save, quick save, rewind, and
   profile editing. In battle, Saves (Start on a controller) opens quick save/load and
   undo for up to twelve actions in the current battle. A load starts a new undo list.
+- Route 23's badge gates ask for each of the seven badges in the guard rows from the
+  map script's row table (Cascade at the bottom gate up to Earth at the top), print
+  the badge name from the cartridge list, push you back without it and pass you once
+  when you have it. Entering the Champion's room starts the last rival battle with
+  their six-member team (chosen by your starter; in Yellow Flareon, or Jolteon after
+  the Route 22 battle); beating them marks you champion and shows the rival's closing
+  words in the battle log. The Elite Four members themselves are ordinary trainer
+  battles in their rooms. Still missing from the finale: Oak's entrance, the Hall of
+  Fame roster and credits.
 - Trainers notice the player the way the original's map check does: each map's trainer
   header list gives the object index and sight range, and a trainer whose row or column
   faces the player within that many tiles starts the battle (header list order picks

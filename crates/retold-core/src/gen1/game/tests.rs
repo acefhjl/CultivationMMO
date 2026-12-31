@@ -45,6 +45,8 @@ fn synthetic(id: GameId) -> Game {
         (42, 7, vec![intro.question]),
         (33, 7, vec![intro.question, intro.question]),
         (14, 7, vec![intro.question]),
+        (34, 7, vec![intro.question]),
+        (120, 7, vec![intro.question]),
     ]
     .into_iter()
     .enumerate()
@@ -191,6 +193,10 @@ fn synthetic(id: GameId) -> Game {
         (intro.watch_closely, "Watch"),
         (intro.not_good, "NotGood"),
         (intro.losing_touch, "Losing"),
+        (intro.guard_deny, "Deny"),
+        (intro.guard_ok, "BadgeOk"),
+        (intro.champion_intro, "ChampIntro"),
+        (intro.champion_after, "ChampAfter"),
     ] {
         put(ptr, &message(value));
     }
@@ -206,6 +212,16 @@ fn synthetic(id: GameId) -> Game {
     let teams = if yellow { 0x5dd1 } else { 0x5d3b };
     put(Ptr::new(14, teams), &[0, 0x6f]);
     put(Ptr::new(14, teams).offset(2 * (225 - 201)), &[0, 0x6f]);
+    put(Ptr::new(14, teams).offset(2 * (243 - 201)), &[0, 0x6f]);
+    // An invented badge list and one gate row for the Route 23 check.
+    put(intro.guard_rows, &[5, 0xff]);
+    for (i, name) in ["FIRST", "SECOND", "THIRD", "FOURTH", "FIFTH", "SIXTH", "SEVENTH"].iter().enumerate() {
+        let at = intro.badge_list.offset(0x20 + 16 * i as u16);
+        let mut bytes = text::encode(&format!("{name}BADGE"));
+        bytes.push(0x50);
+        put(at, &bytes);
+        put(intro.badge_list.offset(2 * i as u16), &at.addr.to_le_bytes());
+    }
     put(
         Ptr::new(14, 0x6f00),
         &[255, 5, 16, 0, 255, 5, 16, 0, 255, 5, 16, 0, 255, 5, 16, 0, 255, 5, 16, 0, 255, 5, 16, 0],
@@ -1752,5 +1768,82 @@ fn trainers_see_the_player_along_the_line_they_face() {
         g.ow.player.y = 4;
         g.sighted();
         assert!(g.journey.battle.is_none());
+    }
+}
+
+#[test]
+fn route23_gates_ask_for_each_badge_once_and_push_back_without_it() {
+    for id in GAMES {
+        let dex = if id == GameId::Yellow { 25 } else { 1 };
+        let mut g = synthetic(id);
+        g.progress = Progress::Partner(dex);
+        g.starter(dex);
+        assert_eq!(g.badge_text(7), text::encode("SEVENTHBADGE"));
+        assert!(g.debug_goto(34));
+        g.ow.player.x = 4;
+        g.ow.player.y = 5;
+        g.route23_gate();
+        for _ in 0..3 {
+            g.step(B::empty());
+        }
+        see(&g, "Deny");
+        finish(&mut g);
+        assert_eq!(g.ow.player.y, 6);
+        // With the badge the guard lets you through once.
+        g.journey.badges = 1 << 7;
+        g.ow.player.y = 5;
+        g.route23_gate();
+        for _ in 0..3 {
+            g.step(B::empty());
+        }
+        see(&g, "BadgeOk");
+        finish(&mut g);
+        assert_ne!(g.journey.story & (1 << 14), 0);
+        assert_eq!(g.ow.player.y, 5);
+        // Crossing the same row again is silent.
+        g.route23_gate();
+        assert!(g.textbox.is_none());
+    }
+}
+
+#[test]
+fn champion_battle_starts_in_the_champions_room_and_ends_the_run() {
+    for id in GAMES {
+        let dex = if id == GameId::Yellow { 25 } else { 1 };
+        let mut g = synthetic(id);
+        g.progress = Progress::Partner(dex);
+        g.starter(dex);
+        g.journey.badges = 0xff;
+        g.journey.party[0].moves[0] = 1;
+        g.journey.party[0].pp[0] = 30;
+        assert!(g.debug_goto(120));
+        g.champion();
+        for _ in 0..3 {
+            g.step(B::empty());
+        }
+        see(&g, "ChampIntro");
+        finish(&mut g);
+        assert!(g.journey.battle.is_some(), "{id:?}: no champion battle");
+        assert_eq!(g.journey.opponent, Some((120, 1)));
+        for _ in 0..30 {
+            if g.journey.battle.is_none() {
+                break;
+            }
+            g.journey.party[0].stats[0] = 200;
+            g.journey.party[0].stats[1] = 500;
+            g.journey.party[0].stats[3] = 500;
+            g.journey.party[0].hp = 200;
+            if !g.ui.log.is_empty() {
+                g.choose(0);
+            }
+            select(&mut g, "Fight");
+            g.choose(0);
+        }
+        assert!(g.journey.battle.is_none());
+        assert!(g.journey.beaten.contains(&(120, 1)));
+        assert_ne!(g.journey.story & super::journey::STORY_CHAMPION, 0);
+        assert!(g.ui.log.iter().any(|l| l.contains("ChampAfter")), "{:?}", g.ui.log);
+        g.champion();
+        assert!(g.textbox.is_none());
     }
 }

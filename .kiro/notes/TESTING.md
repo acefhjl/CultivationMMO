@@ -15,6 +15,9 @@ from work in progress. The Plan tab tracks outstanding acceptance checks.
   turn and repeats the release. After relaunch it loads the prepaid move from the
   independent quick slot, checks PP and a stat boost, catches a party member,
   uses storage, walks through a warp and checks the care desk restored HP and PP.
+- Rust tests cover the Route 23 gate (push back, badge pass, silence after passing)
+  and the Champion battle (start, win, closing line, no repeat) on the synthetic
+  world, and both were played on the local pret Red, Blue and Yellow cartridges.
 - Rust tests cover the trainer sight geometry (behind, off row, past range, in range,
   and after the win) on the synthetic world, and sight battles were played on Route 3
   and Viridian Forest on the local pret Red, Blue and Yellow cartridges. The trainer
