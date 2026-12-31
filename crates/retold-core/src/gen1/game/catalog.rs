@@ -27,7 +27,27 @@ pub(super) fn readable(bytes: &[u8]) -> String {
             0xe8 => '.',
             0xf3 => '/',
             0xf4 => ',',
-            0xba => 'e',
+            0xba => 'é',
+            0xbb => {
+                out.push_str("'d");
+                continue;
+            }
+            0xbc => {
+                out.push_str("'l");
+                continue;
+            }
+            0xbd => {
+                out.push_str("'s");
+                continue;
+            }
+            0xbe => {
+                out.push_str("'t");
+                continue;
+            }
+            0xbf => {
+                out.push_str("'v");
+                continue;
+            }
             0xef => 'M',
             0xf5 => 'F',
             0x54 => {
