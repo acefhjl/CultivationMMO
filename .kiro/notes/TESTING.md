@@ -15,6 +15,8 @@ from work in progress. The Plan tab tracks outstanding acceptance checks.
   turn and repeats the release. After relaunch it loads the prepaid move from the
   independent quick slot, checks PP and a stat boost, catches a party member,
   uses storage, walks through a warp and checks the care desk restored HP and PP.
+- Rust tests cover the Viridian Mart parcel and Oak's Pokédex scene on the synthetic
+  world, and the flow was also played on the local pret Red, Blue and Yellow cartridges.
 - Rust tests cover the lab rival challenge on the synthetic world (three starters in
   each game), the heal and farewell after the win, and the rival staying away when the
   area is reloaded. The flow was also played on the local pret Red, Blue and Yellow

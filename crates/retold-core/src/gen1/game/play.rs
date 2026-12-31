@@ -1,5 +1,6 @@
 //! Field actions and turn-based encounters. The scene and party always share
 //! one state, including when a checkpoint is taken in the middle of a fight.
+use super::journey::STORY_POKEDEX;
 use super::{catalog::Book, data, journey, text, ui::Page, Dir, Game, GameId};
 use crate::battle::{Action, Battle, Member, Outcome};
 use crate::gen1::world::{Npc, Step};
@@ -224,7 +225,9 @@ impl Game {
                     return;
                 }
                 data::ObjectKind::Trainer { class, number }
-                    if self.progress.has_partner() && !self.journey.beaten.contains(&key) =>
+                    if self.progress.has_partner()
+                        && !self.journey.beaten.contains(&key)
+                        && !(self.map_name() == "OAKS_LAB" && class == 225) =>
                 {
                     let foes = if class > 200 {
                         c.team(class, number)
@@ -239,6 +242,18 @@ impl Game {
                 _ => {}
             }
             if let Some(p) = data::text_pointer(&self.rom, &self.ow.map.header, text) {
+                // Before Oak has his parcel the clerk hands it over instead of selling.
+                if self.map_name() == "VIRIDIAN_MART"
+                    && n.index == 1
+                    && self.journey.story & STORY_POKEDEX == 0
+                {
+                    if self.carrying_parcel() {
+                        self.mart_wait();
+                    } else {
+                        self.mart_parcel();
+                    }
+                    return;
+                }
                 let mut stock = c.stock(p);
                 // The first shop can point to a quest dialogue rather than its
                 // inventory even after the initial visit. The list is separate.

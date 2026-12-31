@@ -1,6 +1,7 @@
 //! Map dialogue and the first trip to the lab. All story text, names and
 //! actors come from the loaded cartridge; never execute a script as text.
 use super::messages::{self, Intro};
+use super::journey::{self, OAKS_PARCEL, STORY_POKEDEX};
 use super::{data, text, Dir, Game, GameId, Names, Rom, TextBox};
 use crate::battle::Member;
 use crate::gen1::{text::TextOp, world::Npc};
@@ -46,6 +47,8 @@ pub(super) enum After {
     Take(u8),
     Explain,
     Rival,
+    Parcel,
+    Pokedex,
 }
 
 #[derive(Default)]
@@ -173,10 +176,33 @@ impl Game {
             }]);
         }
         if script == m.professor || script == m.entrance {
-            return self.words(&[if self.progress.has_partner() {
-                m.advice
-            } else {
+            if self.journey.story & STORY_POKEDEX != 0 {
+                return self.words(&[m.pokedex_got]);
+            }
+            if self.carrying_parcel() {
+                return self
+                    .words(&[
+                        m.deliver,
+                        m.thanks,
+                        m.gramps,
+                        m.rival_second,
+                        m.request,
+                        m.invention,
+                        m.got_pokedex,
+                        m.dream,
+                        m.rival_leave,
+                    ])
+                    .then(After::Pokedex);
+            }
+            let met = self
+                .lab_rival_key()
+                .is_some_and(|key| self.journey.beaten.contains(&key));
+            return self.words(&[if !self.progress.has_partner() {
                 m.choose
+            } else if met {
+                m.raise
+            } else {
+                m.advice
             }]);
         }
         if let Some(&(_, ask, dex)) = m.balls.iter().find(|b| b.0 == script) {
@@ -208,6 +234,29 @@ impl Game {
             }
         }
         direct
+    }
+
+    pub(super) fn carrying_parcel(&self) -> bool {
+        self.journey.bag.iter().any(|&(id, _)| id == OAKS_PARCEL)
+    }
+
+    /// The Viridian Mart clerk before Oak has his parcel.
+    pub(super) fn mart_parcel(&mut self) {
+        let m = self.intro();
+        self.show(self.words(&[m.mart_hello, m.mart_parcel]).then(After::Parcel));
+    }
+
+    pub(super) fn mart_wait(&mut self) {
+        let bye = self.intro().mart_bye;
+        self.show(self.words(&[bye]));
+    }
+
+    fn pokedex_delivered(&mut self) {
+        if let Some(at) = self.journey.bag.iter().position(|&(id, _)| id == OAKS_PARCEL) {
+            journey::take(&mut self.journey.bag, at);
+        }
+        self.journey.story |= STORY_POKEDEX;
+        self.ui.sound = 4;
     }
 
     pub(super) fn open_text(&mut self, id: u8) {
@@ -356,6 +405,12 @@ impl Game {
             }
             After::Explain => self.show(self.words(&[if cancel { m.no } else { m.yes }])),
             After::Rival => self.rival_battle(),
+            After::Parcel => {
+                if journey::add(&mut self.journey.bag, OAKS_PARCEL, 20) {
+                    self.ui.sound = 4;
+                }
+            }
+            After::Pokedex => self.pokedex_delivered(),
         }
     }
 

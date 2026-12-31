@@ -42,6 +42,7 @@ fn synthetic(id: GameId) -> Game {
         (40, 7, lab),
         (12, 7, vec![]),
         (1, 6, vec![intro.question]),
+        (42, 7, vec![intro.question]),
     ]
     .into_iter()
     .enumerate()
@@ -157,6 +158,24 @@ fn synthetic(id: GameId) -> Game {
     put(intro.received, &[0, 0x8c, 0x50, 1, 0x6d, 0xcd, 0, 0xe7, 0x57]);
     put(intro.challenge, &message("Challenge"));
     put(intro.farewell, &message("Bye"));
+    for (ptr, value) in [
+        (intro.pokedex_got, "Pokedex"),
+        (intro.raise, "Raise"),
+        (intro.deliver, "Deliver"),
+        (intro.thanks, "Thanks"),
+        (intro.gramps, "Gramps"),
+        (intro.rival_second, "Second"),
+        (intro.request, "Request"),
+        (intro.invention, "Invention"),
+        (intro.got_pokedex, "GotDex"),
+        (intro.dream, "Dream"),
+        (intro.rival_leave, "Leave"),
+        (intro.mart_hello, "MartHello"),
+        (intro.mart_parcel, "MartParcel"),
+        (intro.mart_bye, "MartBye"),
+    ] {
+        put(ptr, &message(value));
+    }
     // Species records so the chosen starter joins the party in this small world.
     for dex in [1u8, 4, 7, 25] {
         put(
@@ -1433,6 +1452,43 @@ fn lab_rival_challenges_on_the_sixth_row_and_heals_after_the_battle() {
             let mut h = synthetic(id);
             assert!(h.load(&state));
             assert!(h.ow.npcs.iter().all(|n| n.index != key.1));
+        }
+    }
+}
+
+#[test]
+fn viridian_mart_parcel_and_oaks_pokedex_scene_follow_the_cartridge_texts() {
+    for id in GAMES {
+        for dex in if id == GameId::Yellow { vec![25] } else { vec![1, 4, 7] } {
+            let mut g = synthetic(id);
+            g.progress = Progress::Partner(dex);
+            g.starter(dex);
+            // The Viridian Mart clerk hands over the parcel once.
+            at(&mut g, 42, 3, 5);
+            tap(&mut g, B::A);
+            see(&g, "MartHello");
+            finish(&mut g);
+            assert!(g.carrying_parcel(), "{id:?}: parcel not given");
+            assert_eq!(g.journey.bag.iter().find(|&&(i, _)| i == 0x46).unwrap().1, 1);
+            // Talking again before delivery only says hi to Oak.
+            tap(&mut g, B::A);
+            see(&g, "MartBye");
+            finish(&mut g);
+            assert_eq!(g.journey.bag.iter().find(|&&(i, _)| i == 0x46).unwrap().1, 1);
+            // Oak takes the parcel and the Pokédex scene plays.
+            at(&mut g, 40, 3, 3);
+            tap(&mut g, B::A);
+            see(&g, "Deliver");
+            finish(&mut g);
+            assert_ne!(g.journey.story & super::journey::STORY_POKEDEX, 0);
+            assert!(!g.carrying_parcel());
+            tap(&mut g, B::A);
+            see(&g, "Pokedex");
+            finish(&mut g);
+            // The parcel is not handed out again.
+            at(&mut g, 42, 3, 5);
+            tap(&mut g, B::A);
+            assert!(!g.carrying_parcel());
         }
     }
 }

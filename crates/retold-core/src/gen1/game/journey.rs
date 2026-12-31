@@ -21,6 +21,9 @@ pub(super) struct Journey {
     pub picked: BTreeSet<(u8, u8)>,
     pub beaten: BTreeSet<(u8, u8)>,
     pub badges: u8,
+    /// Story events that are not carried by the party, bag or badge bits.
+    #[serde(default)]
+    pub story: u8,
     pub bond: u8,
     /// The tile last vacated by the player, in current map coordinates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -50,6 +53,7 @@ impl Default for Journey {
             picked: BTreeSet::new(),
             beaten: BTreeSet::new(),
             badges: 0,
+            story: 0,
             bond: 90,
             trail: None,
             seed: 0x8704681c,
@@ -59,6 +63,11 @@ impl Default for Journey {
         }
     }
 }
+/// Oak's parcel, the item the Viridian Mart clerk hands over for him.
+pub(super) const OAKS_PARCEL: u8 = 0x46;
+/// Bits in `Journey::story`.
+pub(super) const STORY_POKEDEX: u8 = 1;
+
 pub(super) fn clean_name(name: &str) -> bool {
     (1..=7).contains(&name.len())
         && name.trim() == name

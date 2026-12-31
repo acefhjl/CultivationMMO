@@ -16,6 +16,8 @@ installations are required. The Plan tab, not a successful package build, record
 - Versioned Retold saves, old resume migration, manual save, quick save, rewind, and
   profile editing. In battle, Saves (Start on a controller) opens quick save/load and
   undo for up to twelve actions in the current battle. A load starts a new undo list.
+- The Viridian Mart clerk hands over Oak's parcel while the shop stays shut; talking
+  to Oak in the lab plays the Pokédex hand-over scene and marks the Pokédex as received.
 - After choosing a starter, walking down to the lab's sixth row starts the rival's
   challenge and a battle with their level 5 starter (the one that beats yours in Red
   and Blue, Eevee in Yellow). Winning heals the party, shows the rival's farewell
