@@ -2,7 +2,8 @@
 //! actors come from the loaded cartridge; never execute a script as text.
 use super::messages::{self, Intro};
 use super::journey::{
-    self, OAKS_PARCEL, POKE_BALL, STORY_OAK_BALLS, STORY_POKEDEX, STORY_R22_RIVAL,
+    self, OAKS_PARCEL, POKE_BALL, STORY_DEMO, STORY_OAK_BALLS, STORY_OLD_MAN, STORY_POKEDEX,
+    STORY_R22_RIVAL,
 };
 use super::{data, text, Dir, Game, GameId, Names, Rom, TextBox};
 use crate::battle::Member;
@@ -53,6 +54,10 @@ pub(super) enum After {
     Pokedex,
     R22Rival,
     OakBalls,
+    PushDown,
+    OldManAsk,
+    OldManAgain,
+    OldManDemo,
 }
 
 #[derive(Default)]
@@ -221,6 +226,19 @@ impl Game {
                 m.advice
             }]);
         }
+        if script == m.old_man {
+            if self.id == GameId::Yellow {
+                return self.words(&[m.coffee]).then(After::OldManDemo);
+            }
+            let mut ask = self.words(&[m.coffee]);
+            ask.choice(&text::encode("Show how to catch?"));
+            return ask.then(After::OldManAsk);
+        }
+        if script == m.old_man_again {
+            let mut ask = self.words(&[m.want_again]);
+            ask.choice(&text::encode("Show how to catch?"));
+            return ask.then(After::OldManAgain);
+        }
         if let Some(&(_, ask, dex)) = m.balls.iter().find(|b| b.0 == script) {
             return match self.progress {
                 Progress::Exploring => self.words(&[m.look]),
@@ -288,7 +306,17 @@ impl Game {
         }
         if self.map_name() == "VIRIDIAN_CITY" && self.journey.story & STORY_POKEDEX != 0 {
             self.ow.npcs.retain(|n| n.index != 5);
-            self.show_object(7);
+            if self.id == GameId::Yellow {
+                if self.journey.story & STORY_OLD_MAN == 0 {
+                    self.ow.npcs.retain(|n| n.index != 7);
+                    self.show_object(8);
+                } else {
+                    self.ow.npcs.retain(|n| n.index != 8);
+                    self.show_object(7);
+                }
+            } else {
+                self.show_object(7);
+            }
         }
     }
 
@@ -300,6 +328,33 @@ impl Game {
             return;
         };
         self.ow.npcs.push(Npc::from_object(object));
+    }
+
+    /// Before the Pokédex the sleeping old man's gap in Viridian City pushes you back.
+    pub(super) fn viridian_block(&mut self) {
+        if self.map_name() != "VIRIDIAN_CITY"
+            || self.journey.story & STORY_POKEDEX != 0
+            || (self.ow.player.x, self.ow.player.y) != (19, 9)
+        {
+            return;
+        }
+        let sleepy = self.intro().sleepy;
+        self.show(self.words(&[sleepy]).then(After::PushDown));
+    }
+
+    /// Starts the old man's demonstration battle: a Weedle in Red and Blue, Rattata in Yellow.
+    fn old_man_demo(&mut self) {
+        let dex = if self.id == GameId::Yellow { 19 } else { 13 };
+        let foes = self
+            .book()
+            .index(dex)
+            .map(|id| vec![Member::new(&self.book(), id, 5)])
+            .unwrap_or_default();
+        if foes.is_empty() || !foes.iter().all(Member::valid) {
+            return;
+        }
+        self.journey.story |= STORY_DEMO;
+        self.engage(foes, None);
     }
 
     /// After the Pokédex scene, reaching the meeting row on Route 22 starts the rival battle.
@@ -492,6 +547,25 @@ impl Game {
             }
             After::Pokedex => self.pokedex_delivered(),
             After::R22Rival => self.route22_rival_battle(),
+            After::PushDown => {
+                if self.map_name() == "VIRIDIAN_CITY" && (self.ow.player.x, self.ow.player.y) == (19, 9) {
+                    self.ow.player.y = 10;
+                    self.ow.player.facing = Dir::Down;
+                }
+            }
+            After::OldManAsk => {
+                self.show(self.words(&[if cancel { m.time_money } else { m.catch_how }]));
+                if !cancel {
+                    self.after = After::OldManDemo;
+                }
+            }
+            After::OldManAgain => {
+                self.show(self.words(&[if cancel { m.not_good } else { m.watch_closely }]));
+                if !cancel {
+                    self.after = After::OldManDemo;
+                }
+            }
+            After::OldManDemo => self.old_man_demo(),
             After::OakBalls => {
                 let mut got = 0;
                 while got < 5 && journey::add(&mut self.journey.bag, POKE_BALL, 20) {

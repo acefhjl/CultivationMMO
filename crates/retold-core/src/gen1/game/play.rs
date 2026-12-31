@@ -1,6 +1,6 @@
 //! Field actions and turn-based encounters. The scene and party always share
 //! one state, including when a checkpoint is taken in the middle of a fight.
-use super::journey::{STORY_POKEDEX, STORY_R22_RIVAL};
+use super::journey::{STORY_DEMO, STORY_OLD_MAN, STORY_POKEDEX, STORY_R22_RIVAL};
 use super::{catalog::Book, data, journey, text, ui::Page, Dir, Game, GameId};
 use crate::battle::{Action, Battle, Member, Outcome};
 use crate::gen1::world::{Npc, Step};
@@ -327,6 +327,12 @@ impl Game {
         let route22 = (self.map_name() == "ROUTE_22").then(|| (self.map_id(), 1));
         let route22_line =
             route22.map(|_| super::ui::speech(text::decode(&self.rom, self.intro().r22_after, &self.names())));
+        let demo_text = if self.id == GameId::Yellow {
+            &self.intro().losing_touch
+        } else {
+            &self.intro().weaken
+        };
+        let demo_line = super::ui::speech(text::decode(&self.rom, *demo_text, &self.names()));
         let j = &mut self.journey;
         let Some(b) = j.battle.as_mut() else {
             return;
@@ -342,9 +348,12 @@ impl Game {
             j.owned.insert(d);
         }
         self.ui.sound = 3;
+        let mut old_man_done = false;
+        let mut home = false;
         if !matches!(out, Outcome::Continue | Outcome::Invalid) {
             let opponent = j.opponent.take();
             j.battle = None;
+            let demo_won = matches!(out, Outcome::Won | Outcome::Caught(_));
             match out {
                 Outcome::Won => {
                     if coins > 0 {
@@ -403,16 +412,32 @@ impl Game {
                         .enter_map(&self.rom, self.lay, self.lay.reds_house_2f, 3, 6)
                     {
                         self.ow.last_map = self.lay.pallet_town;
-                        self.journey.trail = None;
-                        self.load_sprites();
+                        j.trail = None;
+                        home = true;
                     }
                     log.push("Recovered at home.".into());
                 }
                 _ => {}
             }
+            if j.story & STORY_DEMO != 0 {
+                j.story &= !STORY_DEMO;
+                if demo_won {
+                    log.push(demo_line.clone());
+                    if self.id == GameId::Yellow {
+                        j.story |= STORY_OLD_MAN;
+                        old_man_done = true;
+                    }
+                }
+            }
         }
         self.ui.resume_play(&self.journey);
         self.ui.log = log;
+        if home {
+            self.load_sprites();
+        }
+        if old_man_done {
+            self.story_objects(self.map_id());
+        }
     }
     pub(super) fn use_item(&mut self, slot: usize, target: usize) {
         let j = &mut self.journey;

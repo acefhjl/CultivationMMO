@@ -241,6 +241,7 @@ impl Game {
             if self.journey.battle.is_none() && self.textbox.is_none() {
                 self.lab_rival();
                 self.route22_rival();
+                self.viridian_block();
             }
         }
         match ev {

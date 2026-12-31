@@ -41,7 +41,7 @@ fn synthetic(id: GameId) -> Game {
         (0, 6, vec![intro.guide, Ptr::new(6, 0x7100)]),
         (40, 7, lab),
         (12, 7, vec![]),
-        (1, 6, vec![intro.question]),
+        (1, 6, vec![intro.question, intro.question, intro.question, intro.question, intro.question, intro.question, intro.old_man_again, intro.old_man]),
         (42, 7, vec![intro.question]),
         (33, 7, vec![intro.question, intro.question]),
     ]
@@ -55,7 +55,7 @@ fn synthetic(id: GameId) -> Game {
             lay.map_header_pointers.offset(2 * map as u16),
             &h.addr.to_le_bytes(),
         );
-        put(h, &[ts, 5, if map == 33 { 40 } else { 6 }]); // Route 22 is wider
+        put(h, &[ts, 5, 6]);
         for (field, delta) in [(3, 0x20), (5, 0x40), (10, 0x60)] {
             put(h.offset(field), &h.offset(delta).addr.to_le_bytes());
         }
@@ -157,6 +157,7 @@ fn synthetic(id: GameId) -> Game {
         put(intro.names.offset((i as u16 + 15) * 10), &[0x80 + i as u8, 0x50]);
     }
     put(intro.received, &[0, 0x8c, 0x50, 1, 0x6d, 0xcd, 0, 0xe7, 0x57]);
+    put(intro.dex_order.offset(20), &[if yellow { 19 } else { 13 }]);
     put(intro.challenge, &message("Challenge"));
     put(intro.farewell, &message("Bye"));
     for (ptr, value) in [
@@ -180,11 +181,20 @@ fn synthetic(id: GameId) -> Game {
         (intro.poke_balls, "Balls"),
         (intro.balls_how, "BallsHow"),
         (intro.see_me, "SeeMe"),
+        (intro.sleepy, "Sleepy"),
+        (intro.coffee, "Coffee"),
+        (intro.catch_how, "CatchHow"),
+        (intro.time_money, "TimeMoney"),
+        (intro.weaken, "Weaken"),
+        (intro.want_again, "WantAgain"),
+        (intro.watch_closely, "Watch"),
+        (intro.not_good, "NotGood"),
+        (intro.losing_touch, "Losing"),
     ] {
         put(ptr, &message(value));
     }
     // Species records so the chosen starter joins the party in this small world.
-    for dex in [1u8, 4, 7, 25] {
+    for dex in [1u8, 4, 7, 25, 13, 19] {
         put(
             Ptr::new(14, 0x43de + (dex as u16 - 1) * 28),
             &[dex, 65, 74, 48, 70, 86, 3, 3, 170, 120],
@@ -1518,12 +1528,13 @@ fn route22_rival_meets_you_on_the_way_north_and_leaves_when_beaten() {
             assert!(g.ow.npcs.iter().any(|n| n.index == 1), "{id:?}: rival missing");
             g.journey.party[0].moves[0] = 1;
             g.journey.party[0].pp[0] = 30;
-            // Stepping onto the meeting row starts the battle.
+            // Reaching the meeting row starts the battle.
             g.ow.player.x = 29;
-            g.ow.player.y = 4;
-            g.ow.player.facing = Dir::Down;
-            travel(&mut g, B::DOWN);
-            assert_eq!((g.ow.player.x, g.ow.player.y), (29, 5));
+            g.ow.player.y = 5;
+            g.route22_rival();
+            for _ in 0..3 {
+                g.step(B::empty());
+            }
             see(&g, "Before");
             finish(&mut g);
             assert!(g.journey.battle.is_some(), "{id:?}: no Route 22 battle");
@@ -1583,5 +1594,98 @@ fn oak_gives_five_poke_balls_after_the_route22_rival_battle() {
         tap(&mut g, B::A);
         see(&g, "Pokedex");
         finish(&mut g);
+    }
+}
+
+#[test]
+fn viridian_old_man_opens_the_route2_path_after_the_pokedex() {
+    for id in GAMES {
+        let dex = if id == GameId::Yellow { 25 } else { 1 };
+        let mut g = synthetic(id);
+        g.progress = Progress::Partner(dex);
+        g.starter(dex);
+        assert!(g.debug_goto(1));
+        // Before the Pokédex the gap at (19,9) is blocked and pushes you back.
+        g.ow.player.x = 19;
+        g.ow.player.y = 9;
+        g.viridian_block();
+        for _ in 0..3 {
+            g.step(B::empty());
+        }
+        see(&g, "Sleepy");
+        finish(&mut g);
+        assert_eq!((g.ow.player.x, g.ow.player.y), (19, 10));
+        // After the Pokédex the sleeping old man is gone and the path is open.
+        g.journey.story |= super::journey::STORY_POKEDEX;
+        assert!(g.debug_goto(1));
+        assert!(g.ow.npcs.iter().all(|n| n.index != 5));
+        g.ow.player.x = 19;
+        g.ow.player.y = 9;
+        g.viridian_block();
+        assert!(g.textbox.is_none());
+        if id == GameId::Yellow {
+            assert!(g.ow.npcs.iter().any(|n| n.index == 8));
+            assert!(g.ow.npcs.iter().all(|n| n.index != 7));
+        } else {
+            assert!(g.ow.npcs.iter().any(|n| n.index == 7));
+        }
+        // Talking to the old man starts his demonstration battle.
+        let old_man = g.ow.npcs.iter().find(|n| n.index == if id == GameId::Yellow { 8 } else { 7 }).unwrap().clone();
+        g.ow.player.x = old_man.x;
+        g.ow.player.y = old_man.y + 1;
+        g.ow.player.facing = Dir::Up;
+        tap(&mut g, B::A);
+        see(&g, "Coffee");
+        if id != GameId::Yellow {
+            // The prompt page answers A: yes, B: no; A leads to the lesson.
+            tap(&mut g, B::A);
+            see(&g, "Show how");
+            tap(&mut g, B::A);
+            see(&g, "CatchHow");
+        }
+        finish(&mut g);
+        assert!(g.journey.battle.is_some(), "{id:?}: no demonstration battle");
+        assert!(!g.journey.battle.as_ref().unwrap().trainer);
+        // Win it with one strong hit; the old man then adds his closing line.
+        g.journey.party[0].moves[0] = 1;
+        g.journey.party[0].pp[0] = 30;
+        for _ in 0..20 {
+            if g.journey.battle.is_none() {
+                break;
+            }
+            g.journey.party[0].stats[0] = 200;
+            g.journey.party[0].stats[1] = 500;
+            g.journey.party[0].stats[3] = 500;
+            g.journey.party[0].hp = 200;
+            if !g.ui.log.is_empty() {
+                g.choose(0);
+            }
+            select(&mut g, "Fight");
+            g.choose(0);
+        }
+        assert!(g.journey.battle.is_none());
+        if id == GameId::Yellow {
+            assert!(g.ui.log.iter().any(|l| l.contains("Losing")), "{:?}", g.ui.log);
+            assert_ne!(g.journey.story & super::journey::STORY_OLD_MAN, 0);
+            // The old man now walks by the path instead of sitting in the gap.
+            assert!(g.ow.npcs.iter().all(|n| n.index != 8));
+            assert!(g.ow.npcs.iter().any(|n| n.index == 7));
+        } else {
+            assert!(g.ui.log.iter().any(|l| l.contains("Weaken")), "{:?}", g.ui.log);
+        }
+        // Saying no to the lesson gives the old man's other line.
+        g.ui.log.clear();
+        let old_man = g.ow.npcs.iter().find(|n| n.index == 7 || n.index == 8).unwrap().clone();
+        g.ow.player.x = old_man.x;
+        g.ow.player.y = old_man.y + 1;
+        g.ow.player.facing = Dir::Up;
+        tap(&mut g, B::A);
+        see(&g, if id == GameId::Yellow { "WantAgain" } else { "Coffee" });
+        tap(&mut g, B::A);
+        see(&g, "Show how");
+        tap(&mut g, B::B);
+        see(&g, if id == GameId::Yellow { "NotGood" } else { "TimeMoney" });
+        finish(&mut g);
+        assert!(g.journey.battle.is_none());
     }
 }

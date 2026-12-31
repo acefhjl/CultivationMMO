@@ -16,6 +16,11 @@ installations are required. The Plan tab, not a successful package build, record
 - Versioned Retold saves, old resume migration, manual save, quick save, rewind, and
   profile editing. In battle, Saves (Start on a controller) opens quick save/load and
   undo for up to twelve actions in the current battle. A load starts a new undo list.
+- Viridian City's sleeping old man pushes you back from the gap at (19,9) until the
+  Pokédex scene: then he disappears (Yellow swaps in the old man at the gap) and the
+  way to Route 2 is open. The old man offers his catching lesson (Weedle in Red and
+  Blue, Rattata in Yellow) as a demonstration battle; Yellow's old man then moves to
+  the path and offers to show it again.
 - Oak's talk after the Pokédex branches the way the original does: dex rating once
   two kinds are owned, his "come see me" line while Poké Balls are held or the gift
   is done, a "Pokémon around the world" line before the Route 22 battle, and five

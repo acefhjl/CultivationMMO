@@ -73,6 +73,10 @@ pub(super) const STORY_R22_RIVAL: u8 = 2;
 pub(super) const STORY_OAK_BALLS: u8 = 4;
 /// POKé BALL item number.
 pub(super) const POKE_BALL: u8 = 4;
+/// Yellow's old man has finished his catching demonstration.
+pub(super) const STORY_OLD_MAN: u8 = 8;
+/// The old man's demonstration battle is in progress.
+pub(super) const STORY_DEMO: u8 = 16;
 
 pub(super) fn clean_name(name: &str) -> bool {
     (1..=7).contains(&name.len())
