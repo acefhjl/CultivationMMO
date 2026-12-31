@@ -474,6 +474,7 @@ pub(super) fn battery(id: u8) -> Vec<u8> {
     put_name(&mut s, 0x25f6, "Vega");
     write_stack(&mut s, 0x25c9, &[(4, 2)]);
     write_stack(&mut s, 0x27e6, &[]);
+    s[0x2602] = 3; // sample: Boulder and Cascade badges on the trainer card
     s[0x260a] = 38;
     s[0x260e] = 3;
     s[0x260d] = 6;

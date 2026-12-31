@@ -198,6 +198,21 @@ pub fn map_objects(rom: &Rom, h: &MapHeader) -> MapObjects {
     MapObjects { border, warps, signs, objects }
 }
 
+/// Cut-tree blocks: (block holding the tree, block left after cutting). Ends with $ff.
+pub fn cut_tree_swaps(rom: &Rom, lay: &Layout) -> Vec<(u8, u8)> {
+    let mut out = Vec::new();
+    let mut p = lay.cut_tree_block_swaps;
+    for _ in 0..32 {
+        let before = rom.byte(p);
+        if before == 0xff {
+            break;
+        }
+        out.push((before, rom.byte(p.offset(1))));
+        p = p.offset(2);
+    }
+    out
+}
+
 /// Object numbers (1-based) that start the game hidden on this map.
 pub fn hidden_at_start(rom: &Rom, lay: &Layout, map: u8) -> Vec<u8> {
     let table = lay.toggleable_object_map_pointers;

@@ -4,6 +4,26 @@ use super::{catalog::Book, data, journey, ui::Page, Dir, Game, GameId};
 use crate::battle::{Action, Battle, Member, Outcome};
 use crate::gen1::world::{Npc, Step};
 
+/// The eight badges, in the order of their bits in a cartridge save.
+pub(super) const BADGES: [&str; 8] = [
+    "Boulder", "Cascade", "Thunder", "Rainbow", "Soul", "Marsh", "Volcano", "Earth",
+];
+
+/// The badge a gym leader hands over: their gym's map and their trainer class.
+fn gym_badge(map: &str, class: u8) -> Option<usize> {
+    Some(match (map, class) {
+        ("PEWTER_GYM", 234) => 0,
+        ("CERULEAN_GYM", 235) => 1,
+        ("VERMILION_GYM", 236) => 2,
+        ("CELADON_GYM", 237) => 3,
+        ("FUCHSIA_GYM", 238) => 4,
+        ("SAFFRON_GYM", 240) => 5,
+        ("CINNABAR_GYM", 239) => 6,
+        ("VIRIDIAN_GYM", 229) => 7,
+        _ => return None,
+    })
+}
+
 impl Game {
     pub(super) fn companion(&self) -> Option<Npc> {
         if self.id != GameId::Yellow
@@ -112,6 +132,40 @@ impl Game {
         }
         false
     }
+    /// Cuts the tree on the step the player faces. Trees return when the map is left.
+    pub(super) fn cut_tree(&mut self) -> bool {
+        let (dx, dy) = self.ow.player.facing.delta();
+        let (x, y) = (self.ow.player.x + dx, self.ow.player.y + dy);
+        if !self.ow.map.inside(x, y) {
+            return false;
+        }
+        let ts = self.ow.map.tileset.id;
+        if ts != self.lay.overworld && ts != self.lay.gym {
+            return false;
+        }
+        let swaps = data::cut_tree_swaps(&self.rom, self.lay);
+        let map = &mut self.ow.map;
+        let w = map.header.width as i32;
+        let at = ((y >> 1) * w + (x >> 1)) as usize;
+        let block = map.blocks[at];
+        let Some(&(_, after)) = swaps.iter().find(|(tree, _)| *tree == block) else {
+            return false;
+        };
+        map.blocks[at] = after;
+        true
+    }
+
+    /// Uses Cut from a party member's page: back to the field on success.
+    pub(super) fn use_cut(&mut self) {
+        if self.cut_tree() {
+            self.ui.goto(Page::Field);
+            self.ui.sound = 4;
+            self.ui.notice("Used Cut!");
+        } else {
+            self.ui.notice("Nothing to cut here.");
+        }
+    }
+
     pub(super) fn stepped(&mut self, before: (u8, i32, i32), arrival: Option<Dir>, can_encounter: bool) {
         self.journey.steps = self.journey.steps.saturating_add(1);
         if self.journey.steps.is_multiple_of(128) {
@@ -227,11 +281,31 @@ impl Game {
         self.ui.goto(Page::Battle);
         self.ui.sound = 3;
     }
+    fn leader_badge(&self, key: (u8, u8)) -> Option<usize> {
+        if key.0 != self.map_id() {
+            return None;
+        }
+        let class = self
+            .ow
+            .map
+            .objects
+            .objects
+            .iter()
+            .find(|o| o.index == key.1)
+            .and_then(|o| match o.kind {
+                data::ObjectKind::Trainer { class, .. } => Some(class),
+                _ => None,
+            })?;
+        gym_badge(self.map_name(), class)
+    }
+
     pub(super) fn turn(&mut self, action: Action) {
         let c = Book {
             rom: &self.rom,
             id: self.id,
         };
+        // Read the leader from the map before the battle state is borrowed.
+        let badge = self.journey.opponent.and_then(|key| self.leader_badge(key));
         let j = &mut self.journey;
         let Some(b) = j.battle.as_mut() else {
             return;
@@ -264,6 +338,12 @@ impl Game {
                         let reward = 25 * u32::from(j.party[0].level);
                         j.cash = (j.cash + reward).min(999999);
                         log.push(format!("Earned {reward}."));
+                    }
+                    if let Some(bit) = badge {
+                        if j.badges & (1 << bit) == 0 {
+                            j.badges |= 1 << bit;
+                            log.push(format!("{} Badge earned!", BADGES[bit]));
+                        }
                     }
                 }
                 Outcome::Caught(m) => {

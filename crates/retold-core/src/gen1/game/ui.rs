@@ -1,5 +1,6 @@
 //! One menu state machine for the phone, keyboard, controller and CLI. The
 //! phone only displays the current snapshot and forwards a selected row.
+use super::play::BADGES;
 use super::{catalog::readable, journey, text, Buttons as B, Game};
 use crate::battle::{effect as fx, Action, Catalog, Member as Creature, Side};
 use crate::gen1::text::TextOp;
@@ -368,12 +369,15 @@ impl Game {
             }
             Card => {
                 p.subtitle = j.player.clone();
+                let mut badges = format!("Badges    {} / 8", j.badges.count_ones());
+                for (bit, name) in BADGES.iter().enumerate() {
+                    if j.badges & (1 << bit) != 0 {
+                        badges.push_str(&format!("\n  {name}"));
+                    }
+                }
                 p.body = format!(
-                    "Rival      {}\n\n{}\n\nBadges    {} / 8\n\nSteps      {}\n\nPlayed    {time}\n\n{place}",
-                    j.rival,
-                    money,
-                    j.badges.count_ones(),
-                    j.steps
+                    "Rival      {}\n\n{money}\n\n{badges}\n\nSteps      {}\n\nPlayed    {time}\n\n{place}",
+                    j.rival, j.steps
                 );
                 "Trainer card"
             }
@@ -409,6 +413,17 @@ impl Game {
                         if id != 0 {
                             p.body.push_str(&format!("\n{}    {pp} PP", c.skill_name(id)));
                         }
+                    }
+                    if m.moves.contains(&15) {
+                        p.row(
+                            "Use Cut",
+                            if j.badges & 2 != 0 {
+                                "Cut the tree ahead"
+                            } else {
+                                "Cascade Badge needed"
+                            },
+                            "scissors",
+                        );
                     }
                     if i > 0 && m.hp > 0 {
                         p.row("Make lead", "", "arrow.up.circle");
@@ -781,8 +796,17 @@ impl Game {
             ),
             Party => u.goto(Member(i)),
             Member(n) => {
-                j.party.swap(0, n);
-                u.goto(Party);
+                let cut = j.party.get(n).is_some_and(|m| m.moves.contains(&15));
+                if cut && i == 0 {
+                    if j.badges & 2 == 0 {
+                        u.notice("Cascade Badge needed.");
+                    } else {
+                        self.use_cut();
+                    }
+                } else if j.party.get(n).is_some_and(|m| m.hp > 0) && i == usize::from(cut) {
+                    j.party.swap(0, n);
+                    u.goto(Party);
+                }
             }
             Index => {
                 if let Some(&d) = j.seen.iter().nth(i) {

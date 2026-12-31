@@ -1279,3 +1279,95 @@ fn runtime_effect_ids_do_not_share_the_wrong_status_or_stat_action() {
         assert_eq!(g.journey.party[0].status, 0);
     }
 }
+
+#[test]
+fn gym_leader_defeat_awards_the_badge_and_lists_it_on_the_card() {
+    for id in 1..=3 {
+        let mut g = fixture::demo(id);
+        assert!(g.debug_goto(54));
+        assert_eq!(g.map_name(), "PEWTER_GYM");
+        g.ow.player.x = 4;
+        g.ow.player.y = 6;
+        g.ow.player.facing = Dir::Up;
+        tap(&mut g, B::A);
+        assert!(g.journey.battle.is_some(), "{id}: no gym battle");
+        assert_eq!(g.journey.badges, 0);
+        g.journey.party[0].stats[1] = 200;
+        g.journey.party[0].stats[3] = 200;
+        for _ in 0..8 {
+            if g.journey.battle.is_none() {
+                break;
+            }
+            select(&mut g, "Fight");
+            select(&mut g, "Pulse");
+            if g.journey.battle.is_some() {
+                g.choose(0);
+            }
+        }
+        assert!(g.journey.battle.is_none());
+        assert_eq!(g.journey.badges, 1);
+        assert!(
+            g.ui.log.iter().any(|l| l.contains("Boulder Badge earned")),
+            "{:?}",
+            g.ui.log
+        );
+        let state = g.save();
+        let mut h = fixture::demo(id);
+        assert!(h.load(&state));
+        assert_eq!(h.journey.badges, 1);
+        // Dismiss the log and finish the level-up choice.
+        g.choose(0);
+        assert_eq!(snapshot(&g)["title"], "Learn a move");
+        select(&mut g, "Keep current moves");
+        select(&mut g, "Skip Ripple");
+        g.choose(0);
+        assert_eq!(g.ui.page, ui::Page::Field);
+        tap(&mut g, B::START);
+        select(&mut g, "Trainer card");
+        let card = snapshot(&g)["body"].as_str().unwrap().to_owned();
+        assert!(
+            card.contains("Badges    1 / 8") && card.contains("Boulder"),
+            "{card}"
+        );
+    }
+}
+
+#[test]
+fn cut_needs_the_cascade_badge_and_clears_the_tree_in_front() {
+    for id in 1..=3 {
+        let mut g = fixture::demo(id);
+        let lead = &mut g.journey.party[0];
+        lead.moves[1] = 15;
+        lead.pp[1] = 30;
+        // Face the tree block the meadow stores in its north-west corner.
+        g.ow.player.x = 3;
+        g.ow.player.y = 4;
+        g.ow.player.facing = Dir::Up;
+        assert_eq!(g.ow.map.block_at(1, 1), 0x3d);
+        assert!(!g.ow.map.passable(g.ow.map.step_tile(3, 3)));
+        // Without the Cascade Badge the move is offered but refused.
+        tap(&mut g, B::START);
+        select(&mut g, "Party");
+        select(&mut g, "EMBER");
+        select(&mut g, "Use Cut");
+        assert!(
+            g.ui.log.iter().any(|l| l.contains("Cascade Badge needed")),
+            "{:?}",
+            g.ui.log
+        );
+        assert_eq!(g.ow.map.block_at(1, 1), 0x3d);
+        g.choose(0);
+        // With the badge the tree in front disappears and the way opens.
+        g.journey.badges |= 2;
+        select(&mut g, "Use Cut");
+        assert_eq!(g.ow.map.block_at(1, 1), 0x36);
+        assert!(g.ow.map.passable(g.ow.map.step_tile(3, 3)));
+        assert_eq!(g.ui.page, ui::Page::Field);
+        assert!(g.ui.log.iter().any(|l| l.contains("Used Cut")), "{:?}", g.ui.log);
+        // The tree returns when the area is loaded again.
+        let state = g.save();
+        let mut h = fixture::demo(id);
+        assert!(h.load(&state));
+        assert_eq!(h.ow.map.block_at(1, 1), 0x3d);
+    }
+}

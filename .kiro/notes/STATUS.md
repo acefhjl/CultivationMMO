@@ -16,6 +16,10 @@ installations are required. The Plan tab, not a successful package build, record
 - Versioned Retold saves, old resume migration, manual save, quick save, rewind, and
   profile editing. In battle, Saves (Start on a controller) opens quick save/load and
   undo for up to twelve actions in the current battle. A load starts a new undo list.
+- Beating a gym leader hands over that gym's badge (all eight gyms), and the trainer
+  card lists the badges earned by name. A party member that knows Cut can clear the
+  cuttable tree in front of the player from its summary page once the Cascade Badge is
+  held; trees grow back when the area is loaded again.
 - Battery imports include profile, location, items, party, training data, nicknames
   and PC boxes. Export updates a matching source copy, preserving
   the original location and story flags. The device never overwrites the source.

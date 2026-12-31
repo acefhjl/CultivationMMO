@@ -38,6 +38,33 @@ pub fn demo(id: u8) -> Game {
     );
     put(P::new(23, 0x4900), &[0, 0x4a]);
     put(P::new(23, 0x4a00), &[0xff]);
+    // A league room of our own, on the map named for Pewter Gym. One invented
+    // leader (trainer class 234) waits inside with a single level 6 member.
+    let gym = l.map_names.iter().position(|name| *name == "PEWTER_GYM").unwrap() as u16;
+    put(l.map_header_banks.offset(gym), &[23]);
+    put(l.map_header_pointers.offset(gym * 2), &[0, 0x4b]);
+    put(P::new(23, 0x4b00), &[0, 5, 5, 0, 0x4c, 0, 0x4e, 0, 0, 0, 0, 0x4d]);
+    put(
+        P::new(23, 0x4c00),
+        &[
+            1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 3, 0, 1, 1, 1, 1, 1, 1,
+        ],
+    );
+    put(
+        P::new(23, 0x4d00),
+        &[1, 1, 6, 4, 0, m as u8, 0, 1, 4, 9, 8, 255, 0, 0x41, 234, 1],
+    );
+    put(P::new(23, 0x4e00), &[0, 0x4f]);
+    put(P::new(23, 0x4f00), &[0xff]);
+    put(
+        P::new(14, if yellow { 0x5dd1 } else { 0x5d3b }).offset(2 * (234 - 201)),
+        &[0, 0x6e],
+    );
+    put(P::new(14, 0x6e00), &[255, 6, 2, 0]);
+    // Cut-table entries for the invented tileset: a tree block becomes plain floor.
+    put(l.cut_tree_block_swaps, &[0x3d, 0x36, 0xff]);
+    put(P::new(27, 0x5000 + 0x3d * 16), &[9; 16]);
+    put(P::new(27, 0x5000 + 0x36 * 16), &[8; 16]);
     put(l.warp_tile_id_pointers, &[0, 0x79]);
     put(P::new(3, 0x7900), &[10, 255]);
     put(l.map_header_banks.offset(m), &[23]);
@@ -51,6 +78,7 @@ pub fn demo(id: u8) -> Game {
                 (3, 4) => 3,
                 (3, _) => 2,
                 (4, 2) | (4, 3) | (2, 5) => 1,
+                (1, 1) => 0x3d, // a cuttable tree in the meadow's north-west
                 _ => 0,
             };
         }

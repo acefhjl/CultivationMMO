@@ -20,7 +20,7 @@ LABELS = [
     "WarpTileIDPointers", "DoorTileIDPointers", "WarpTileListPointers",
     "TilePairCollisionsLand", "TilePairCollisionsWater", "LedgeTiles", "SuperPalettes",
     "FontGraphics", "TextBoxGraphics", "ToggleableObjectMapPointers", "ToggleableObjectStates",
-    "FlowerTile1", "FlowerTile2", "FlowerTile3",
+    "FlowerTile1", "FlowerTile2", "FlowerTile3", "CutTreeBlockSwaps",
 ]
 
 CONSTS = [
@@ -28,7 +28,7 @@ CONSTS = [
     "PALLET_TOWN", "REDS_HOUSE_2F", "SS_ANNE_3F", "SS_ANNE_BOW", "ROCKET_HIDEOUT_B1F",
     "ROCKET_HIDEOUT_B2F", "ROCKET_HIDEOUT_B4F", "ROCK_TUNNEL_1F", "CERULEAN_CAVE_2F",
     "CERULEAN_CAVE_1F", "LORELEIS_ROOM", "BRUNOS_ROOM",
-    "OVERWORLD", "CEMETERY", "CAVERN", "SHIP", "SHIP_PORT", "PLATEAU", "NUM_TILESETS",
+    "OVERWORLD", "CEMETERY", "CAVERN", "SHIP", "SHIP_PORT", "PLATEAU", "GYM", "NUM_TILESETS",
     "PAL_ROUTE", "PAL_PALLET", "PAL_GRAYMON", "PAL_CAVE",
     "FIRST_STILL_SPRITE", "NUM_SPRITES", "SPRITE_RED",
 ]

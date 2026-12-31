@@ -15,6 +15,10 @@ from work in progress. The Plan tab tracks outstanding acceptance checks.
   turn and repeats the release. After relaunch it loads the prepaid move from the
   independent quick slot, checks PP and a stat boost, catches a party member,
   uses storage, walks through a warp and checks the care desk restored HP and PP.
+- Rust tests cover an invented gym room whose leader carries a real gym leader's
+  trainer class, the badge reward and its trainer-card list, and Cut on an invented
+  tree block with and without the Cascade Badge. The same checks were also run
+  against local pret cartridges (Red, Blue, Yellow).
 - On a combined candidate, verify real cartridge and ZIP selection in Files, movement,
   events, audio, controls and save migration. Verify old saves, manual save, resume and
   rewind separately. Never overwrite an original cartridge save during a transfer test.
