@@ -44,6 +44,7 @@ fn synthetic(id: GameId) -> Game {
         (1, 6, vec![intro.question, intro.question, intro.question, intro.question, intro.question, intro.question, intro.old_man_again, intro.old_man]),
         (42, 7, vec![intro.question]),
         (33, 7, vec![intro.question, intro.question]),
+        (14, 7, vec![intro.question]),
     ]
     .into_iter()
     .enumerate()
@@ -203,11 +204,25 @@ fn synthetic(id: GameId) -> Game {
     // A plain damaging move and three one-member rival teams for the lab.
     put(Ptr::new(14, 0x4000), &[0, 1, 40, 0, 255, 30]);
     let teams = if yellow { 0x5dd1 } else { 0x5d3b };
+    put(Ptr::new(14, teams), &[0, 0x6f]);
     put(Ptr::new(14, teams).offset(2 * (225 - 201)), &[0, 0x6f]);
     put(
         Ptr::new(14, 0x6f00),
         &[255, 5, 16, 0, 255, 5, 16, 0, 255, 5, 16, 0, 255, 5, 16, 0, 255, 5, 16, 0, 255, 5, 16, 0],
     );
+    // Route 3: one invented trainer at (6,4) facing right with a three-tile sight range.
+    put(
+        Ptr::new(7, 0x7260),
+        &[2, 1, 9, 3, 0, 0, 0, 1, 2, 8, 10, 0xff, 0xd3, 0x41, 201, 1],
+    );
+    let tables = match id {
+        GameId::Red => crate::gen1::trainers::RED,
+        GameId::Blue => crate::gen1::trainers::BLUE,
+        _ => crate::gen1::trainers::YELLOW,
+    };
+    if let Some(&(_, at)) = tables.iter().find(|&&(m, _)| m == 14) {
+        put(at, &[1, 0x30, 0x00, 0xd8, 0x00, 0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0x60, 0xff]);
+    }
     let mut g = Game::new(id, bytes).unwrap();
     g.options.text_speed = 0;
     g.options.walk_speed = 4;
@@ -1686,6 +1701,56 @@ fn viridian_old_man_opens_the_route2_path_after_the_pokedex() {
         tap(&mut g, B::B);
         see(&g, if id == GameId::Yellow { "NotGood" } else { "TimeMoney" });
         finish(&mut g);
+        assert!(g.journey.battle.is_none());
+    }
+}
+
+#[test]
+fn trainers_see_the_player_along_the_line_they_face() {
+    for id in GAMES {
+        let dex = if id == GameId::Yellow { 25 } else { 1 };
+        let mut g = synthetic(id);
+        g.progress = Progress::Partner(dex);
+        g.starter(dex);
+        g.journey.party[0].moves[0] = 1;
+        g.journey.party[0].pp[0] = 30;
+        assert!(g.debug_goto(14));
+        let npc = g.ow.npcs.iter().find(|n| n.index == 1).expect("trainer missing").clone();
+        assert_eq!((npc.x, npc.y, npc.facing), (6, 4, Dir::Right));
+        assert!(matches!(npc.kind, data::ObjectKind::Trainer { class: 201, .. }));
+        // Behind the trainer, off the row, or past the three-tile range: nothing.
+        for (x, y) in [(5, 4), (8, 5), (10, 4)] {
+            g.ow.player.x = x;
+            g.ow.player.y = y;
+            g.sighted();
+            assert!(g.journey.battle.is_none(), "{id:?}: saw the player at ({x},{y})");
+        }
+        // Two tiles in front: the battle starts.
+        g.ow.player.x = 8;
+        g.ow.player.y = 4;
+        g.sighted();
+        assert!(g.journey.battle.is_some(), "{id:?}: no sight battle");
+        assert_eq!(g.journey.opponent, Some((14, 1)));
+        for _ in 0..30 {
+            if g.journey.battle.is_none() {
+                break;
+            }
+            g.journey.party[0].stats[0] = 200;
+            g.journey.party[0].stats[1] = 500;
+            g.journey.party[0].stats[3] = 500;
+            g.journey.party[0].hp = 200;
+            if !g.ui.log.is_empty() {
+                g.choose(0);
+            }
+            select(&mut g, "Fight");
+            g.choose(0);
+        }
+        assert!(g.journey.battle.is_none());
+        assert!(g.journey.beaten.contains(&(14, 1)));
+        // Once beaten the same trainer no longer reacts.
+        g.ow.player.x = 8;
+        g.ow.player.y = 4;
+        g.sighted();
         assert!(g.journey.battle.is_none());
     }
 }

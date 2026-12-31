@@ -16,6 +16,10 @@ installations are required. The Plan tab, not a successful package build, record
 - Versioned Retold saves, old resume migration, manual save, quick save, rewind, and
   profile editing. In battle, Saves (Start on a controller) opens quick save/load and
   undo for up to twelve actions in the current battle. A load starts a new undo list.
+- Trainers notice the player the way the original's map check does: each map's trainer
+  header list gives the object index and sight range, and a trainer whose row or column
+  faces the player within that many tiles starts the battle (header list order picks
+  the first one). Beaten trainers stop noticing.
 - Viridian City's sleeping old man pushes you back from the gap at (19,9) until the
   Pokédex scene: then he disappears (Yellow swaps in the old man at the gap) and the
   way to Route 2 is open. The old man offers his catching lesson (Weedle in Red and

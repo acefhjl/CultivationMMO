@@ -6,4 +6,5 @@ pub mod layout;
 pub mod render;
 pub mod text;
 pub mod textbox;
+pub mod trainers;
 pub mod world;

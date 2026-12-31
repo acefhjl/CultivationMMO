@@ -357,6 +357,39 @@ impl Game {
         self.engage(foes, None);
     }
 
+    /// A trainer whose row or column faces the player within their sight range
+    /// starts their battle, the way the original map check does.
+    pub(super) fn sighted(&mut self) {
+        if self.journey.battle.is_some() || self.textbox.is_some() || !self.progress.has_partner() {
+            return;
+        }
+        let map = self.map_id();
+        let (px, py) = (self.ow.player.x, self.ow.player.y);
+        for (index, range) in data::trainer_headers(&self.rom, self.id, map) {
+            if self.journey.beaten.contains(&(map, index)) {
+                continue;
+            }
+            let Some(npc) = self.ow.npcs.iter().find(|n| n.index == index) else {
+                continue;
+            };
+            let data::ObjectKind::Trainer { class, number } = npc.kind else {
+                continue;
+            };
+            let (dx, dy) = npc.facing.delta();
+            let along = (px - npc.x) * dx + (py - npc.y) * dy;
+            let across = (px - npc.x) * dy - (py - npc.y) * dx;
+            if across != 0 || along < 1 || along > i32::from(range) {
+                continue;
+            }
+            let foes = self.book().team(class, number);
+            if foes.is_empty() || !foes.iter().all(Member::valid) {
+                continue;
+            }
+            self.engage(foes, Some((map, index)));
+            return;
+        }
+    }
+
     /// After the Pokédex scene, reaching the meeting row on Route 22 starts the rival battle.
     pub(super) fn route22_rival(&mut self) {
         if self.map_name() != "ROUTE_22" || self.journey.story & STORY_R22_RIVAL == 0 {

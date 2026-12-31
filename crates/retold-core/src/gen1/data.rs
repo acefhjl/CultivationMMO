@@ -198,6 +198,32 @@ pub fn map_objects(rom: &Rom, h: &MapHeader) -> MapObjects {
     MapObjects { border, warps, signs, objects }
 }
 
+/// The trainers on a map and how far (in tiles) each can see along the row or
+/// column they face, from the map script's own trainer header list.
+pub fn trainer_headers(rom: &Rom, id: crate::rom::GameId, map: u8) -> Vec<(u8, u8)> {
+    use crate::rom::GameId;
+    let table = match id {
+        GameId::Red => super::trainers::RED,
+        GameId::Blue => super::trainers::BLUE,
+        GameId::Yellow => super::trainers::YELLOW,
+        _ => return Vec::new(),
+    };
+    let Some(&(_, at)) = table.iter().find(|&&(m, _)| m == map) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut p = at;
+    for _ in 0..40 {
+        let object = rom.byte(p);
+        if object == 0 || object == 0xff || object > 32 {
+            break;
+        }
+        out.push((object, rom.byte(p.offset(1)) >> 4));
+        p = p.offset(12);
+    }
+    out
+}
+
 /// Cut-tree blocks: (block holding the tree, block left after cutting). Ends with $ff.
 pub fn cut_tree_swaps(rom: &Rom, lay: &Layout) -> Vec<(u8, u8)> {
     let mut out = Vec::new();

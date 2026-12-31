@@ -242,6 +242,7 @@ impl Game {
                 self.lab_rival();
                 self.route22_rival();
                 self.viridian_block();
+                self.sighted();
             }
         }
         match ev {
