@@ -2,6 +2,7 @@
 //! actors come from the loaded cartridge; never execute a script as text.
 use super::messages::{self, Intro};
 use super::{data, text, Dir, Game, GameId, Names, Rom, TextBox};
+use crate::battle::Member;
 use crate::gen1::{text::TextOp, world::Npc};
 use crate::rom::FarPtr;
 
@@ -44,6 +45,7 @@ pub(super) enum After {
     VisitLab,
     Take(u8),
     Explain,
+    Rival,
 }
 
 #[derive(Default)]
@@ -268,6 +270,56 @@ impl Game {
         self.show(warning.then(After::VisitLab));
     }
 
+    /// The lab rival's object key, once it is known which person they are.
+    pub(super) fn lab_rival_key(&self) -> Option<(u8, u8)> {
+        if self.map_name() != "OAKS_LAB" {
+            return None;
+        }
+        let rival = self.actor(self.intro().rival)?;
+        Some((self.map_id(), rival.index))
+    }
+
+    /// After a starter is chosen, reaching the lab's sixth row starts the rival's challenge.
+    pub(super) fn lab_rival(&mut self) {
+        if self.ow.player.y != 6 || !matches!(self.progress, Progress::Partner(_)) {
+            return;
+        }
+        let Some(key) = self.lab_rival_key() else {
+            return;
+        };
+        if self.journey.beaten.contains(&key) {
+            return;
+        }
+        let challenge = self.intro().challenge;
+        self.show(self.words(&[challenge]).then(After::Rival));
+    }
+
+    fn rival_battle(&mut self) {
+        let Progress::Partner(dex) = self.progress else {
+            return;
+        };
+        let Some(key) = self.lab_rival_key() else {
+            return;
+        };
+        if self.journey.beaten.contains(&key) {
+            return;
+        }
+        let number = if self.id == GameId::Yellow {
+            1
+        } else {
+            match dex {
+                4 => 1,
+                7 => 2,
+                _ => 3,
+            }
+        };
+        let foes = self.book().team(225, number);
+        if foes.is_empty() || !foes.iter().all(Member::valid) {
+            return;
+        }
+        self.engage(foes, Some(key));
+    }
+
     pub(super) fn finished_text(&mut self, cancel: bool) {
         self.textbox = None;
         let m = self.intro();
@@ -303,6 +355,7 @@ impl Game {
                 self.show(received);
             }
             After::Explain => self.show(self.words(&[if cancel { m.no } else { m.yes }])),
+            After::Rival => self.rival_battle(),
         }
     }
 

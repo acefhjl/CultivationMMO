@@ -158,7 +158,7 @@ impl Panel {
         row
     }
 }
-fn speech(input: Vec<TextOp>) -> String {
+pub(super) fn speech(input: Vec<TextOp>) -> String {
     let mut chars = vec![];
     let mut text = String::new();
     for token in input.into_iter().chain([TextOp::Done]) {

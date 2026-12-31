@@ -181,6 +181,11 @@ impl Game {
     pub(super) fn apply_objects(&mut self) {
         self.update_lab();
         let map = self.map_id();
+        if let Some(key) = self.lab_rival_key() {
+            if self.journey.beaten.contains(&key) {
+                self.ow.npcs.retain(|n| n.index != key.1);
+            }
+        }
         self.ow.npcs.retain(|n| {
             !matches!(n.kind, data::ObjectKind::Item(_)) || !self.journey.picked.contains(&(map, n.index))
         });

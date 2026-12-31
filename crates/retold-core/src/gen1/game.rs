@@ -238,6 +238,9 @@ impl Game {
         }
         if !talking && before != (self.map_id(), self.ow.player.x, self.ow.player.y) {
             self.stepped(before, arrival, matches!(ev, Event::None));
+            if self.journey.battle.is_none() && self.textbox.is_none() {
+                self.lab_rival();
+            }
         }
         match ev {
             Event::Talk { text, npc } => self.interaction(text, npc),

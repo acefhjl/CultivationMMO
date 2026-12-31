@@ -1,6 +1,6 @@
 //! Field actions and turn-based encounters. The scene and party always share
 //! one state, including when a checkpoint is taken in the middle of a fight.
-use super::{catalog::Book, data, journey, ui::Page, Dir, Game, GameId};
+use super::{catalog::Book, data, journey, text, ui::Page, Dir, Game, GameId};
 use crate::battle::{Action, Battle, Member, Outcome};
 use crate::gen1::world::{Npc, Step};
 
@@ -304,8 +304,11 @@ impl Game {
             rom: &self.rom,
             id: self.id,
         };
-        // Read the leader from the map before the battle state is borrowed.
+        // Read the leader and rival from the map before the battle state is borrowed.
         let badge = self.journey.opponent.and_then(|key| self.leader_badge(key));
+        let rival = self.lab_rival_key();
+        let farewell = rival
+            .map(|_| super::ui::speech(text::decode(&self.rom, self.intro().farewell, &self.names())));
         let j = &mut self.journey;
         let Some(b) = j.battle.as_mut() else {
             return;
@@ -338,6 +341,14 @@ impl Game {
                         let reward = 25 * u32::from(j.party[0].level);
                         j.cash = (j.cash + reward).min(999999);
                         log.push(format!("Earned {reward}."));
+                        if Some(key) == rival {
+                            // Like the original, the rival heals the team and leaves the lab.
+                            j.heal(&c);
+                            self.ow.npcs.retain(|n| n.index != key.1);
+                            if let Some(line) = &farewell {
+                                log.push(line.clone());
+                            }
+                        }
                     }
                     if let Some(bit) = badge {
                         if j.badges & (1 << bit) == 0 {

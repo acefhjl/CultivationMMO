@@ -16,6 +16,10 @@ installations are required. The Plan tab, not a successful package build, record
 - Versioned Retold saves, old resume migration, manual save, quick save, rewind, and
   profile editing. In battle, Saves (Start on a controller) opens quick save/load and
   undo for up to twelve actions in the current battle. A load starts a new undo list.
+- After choosing a starter, walking down to the lab's sixth row starts the rival's
+  challenge and a battle with their level 5 starter (the one that beats yours in Red
+  and Blue, Eevee in Yellow). Winning heals the party, shows the rival's farewell
+  line and removes them from the lab until the game is restarted.
 - Beating a gym leader hands over that gym's badge (all eight gyms), and the trainer
   card lists the badges earned by name. A party member that knows Cut can clear the
   cuttable tree in front of the player from its summary page once the Cascade Badge is

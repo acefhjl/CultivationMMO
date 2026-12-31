@@ -155,6 +155,20 @@ fn synthetic(id: GameId) -> Game {
         put(intro.names.offset((i as u16 + 15) * 10), &[0x80 + i as u8, 0x50]);
     }
     put(intro.received, &[0, 0x8c, 0x50, 1, 0x6d, 0xcd, 0, 0xe7, 0x57]);
+    put(intro.challenge, &message("Challenge"));
+    put(intro.farewell, &message("Bye"));
+    // Species records so the chosen starter joins the party in this small world.
+    for dex in [1u8, 4, 7, 25] {
+        put(
+            Ptr::new(14, 0x43de + (dex as u16 - 1) * 28),
+            &[dex, 65, 74, 48, 70, 86, 3, 3, 170, 120],
+        );
+    }
+    // A plain damaging move and three one-member rival teams for the lab.
+    put(Ptr::new(14, 0x4000), &[0, 1, 40, 0, 255, 30]);
+    let teams = if yellow { 0x5dd1 } else { 0x5d3b };
+    put(Ptr::new(14, teams).offset(2 * (225 - 201)), &[0, 0x6f]);
+    put(Ptr::new(14, 0x6f00), &[255, 5, 16, 0, 255, 5, 16, 0, 255, 5, 16, 0]);
     let mut g = Game::new(id, bytes).unwrap();
     g.options.text_speed = 0;
     g.options.walk_speed = 4;
@@ -1369,5 +1383,56 @@ fn cut_needs_the_cascade_badge_and_clears_the_tree_in_front() {
         let mut h = fixture::demo(id);
         assert!(h.load(&state));
         assert_eq!(h.ow.map.block_at(1, 1), 0x3d);
+    }
+}
+
+#[test]
+fn lab_rival_challenges_on_the_sixth_row_and_heals_after_the_battle() {
+    for id in GAMES {
+        for dex in if id == GameId::Yellow { vec![25] } else { vec![1, 4, 7] } {
+            let mut g = synthetic(id);
+            g.progress = Progress::Partner(dex);
+            g.starter(dex);
+            g.journey.party[0].moves[0] = 1;
+            g.journey.party[0].pp[0] = 30;
+            assert!(g.debug_goto(40));
+            let key = g.lab_rival_key().expect("the lab rival");
+            // Stepping down onto the sixth row starts the challenge.
+            g.ow.player.x = 5;
+            g.ow.player.y = 5;
+            g.ow.player.facing = Dir::Down;
+            travel(&mut g, B::DOWN);
+            assert_eq!(g.ow.player.y, 6);
+            see(&g, "Challenge");
+            finish(&mut g);
+            assert!(g.journey.battle.is_some(), "{id:?}: no rival battle");
+            assert!(g.journey.battle.as_ref().unwrap().trainer);
+            // One strong hit wins it; the rival then heals and leaves.
+            g.journey.party[0].stats[1] = 200;
+            g.journey.party[0].stats[3] = 200;
+            g.journey.party[0].hp = 3;
+            for _ in 0..20 {
+                if g.journey.battle.is_none() {
+                    break;
+                }
+                if !g.ui.log.is_empty() {
+                    g.choose(0);
+                }
+                select(&mut g, "Fight");
+                g.choose(0);
+            }
+            assert!(g.journey.battle.is_none());
+            assert!(g.journey.beaten.contains(&key));
+            assert!(g.ui.log.iter().any(|l| l.contains("Bye")), "{:?}", g.ui.log);
+            assert_eq!(g.journey.party[0].hp, g.journey.party[0].stats[0]);
+            assert!(g.ow.npcs.iter().all(|n| n.index != key.1));
+            // Reloading the area does not bring the rival back.
+            assert!(g.debug_goto(40));
+            assert!(g.ow.npcs.iter().all(|n| n.index != key.1));
+            let state = g.save();
+            let mut h = synthetic(id);
+            assert!(h.load(&state));
+            assert!(h.ow.npcs.iter().all(|n| n.index != key.1));
+        }
     }
 }

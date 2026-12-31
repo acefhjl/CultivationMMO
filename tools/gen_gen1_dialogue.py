@@ -34,6 +34,8 @@ INTRO = {
     'advice': '_OaksLabOak1YourPokemonCanFightText',
     'look': ('_OaksLabThoseArePokeBallsText', '_OaksLabThatsAPokeball'),
     'received': ('_OaksLabReceivedMonText', '_OaksLabReceivedText'),
+    'challenge': '_OaksLabRivalIllTakeYouOnText',
+    'farewell': '_OaksLabRivalSmellYouLaterText',
     'names': 'MonsterNames',
     'dex_order': 'PokedexOrder',
     'question': 'ViridianCityYoungster2Text',
