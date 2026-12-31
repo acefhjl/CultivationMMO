@@ -1,7 +1,9 @@
 //! Map dialogue and the first trip to the lab. All story text, names and
 //! actors come from the loaded cartridge; never execute a script as text.
 use super::messages::{self, Intro};
-use super::journey::{self, OAKS_PARCEL, STORY_POKEDEX, STORY_R22_RIVAL};
+use super::journey::{
+    self, OAKS_PARCEL, POKE_BALL, STORY_OAK_BALLS, STORY_POKEDEX, STORY_R22_RIVAL,
+};
 use super::{data, text, Dir, Game, GameId, Names, Rom, TextBox};
 use crate::battle::Member;
 use crate::gen1::{text::TextOp, world::Npc};
@@ -50,6 +52,7 @@ pub(super) enum After {
     Parcel,
     Pokedex,
     R22Rival,
+    OakBalls,
 }
 
 #[derive(Default)]
@@ -178,7 +181,19 @@ impl Game {
         }
         if script == m.professor || script == m.entrance {
             if self.journey.story & STORY_POKEDEX != 0 {
-                return self.words(&[m.pokedex_got]);
+                if self.journey.owned.len() >= 2 {
+                    return self.words(&[m.pokedex_got]);
+                }
+                if self.journey.bag.iter().any(|&(id, n)| id == POKE_BALL && n > 0) {
+                    return self.words(&[m.see_me]);
+                }
+                if self.journey.beaten.contains(&(33, 1)) {
+                    if self.journey.story & STORY_OAK_BALLS == 0 {
+                        return self.words(&[m.poke_balls, m.balls_how]).then(After::OakBalls);
+                    }
+                    return self.words(&[m.see_me]);
+                }
+                return self.words(&[m.around]);
             }
             if self.carrying_parcel() {
                 return self
@@ -477,6 +492,22 @@ impl Game {
             }
             After::Pokedex => self.pokedex_delivered(),
             After::R22Rival => self.route22_rival_battle(),
+            After::OakBalls => {
+                let mut got = 0;
+                while got < 5 && journey::add(&mut self.journey.bag, POKE_BALL, 20) {
+                    got += 1;
+                }
+                if got == 5 {
+                    self.journey.story |= STORY_OAK_BALLS;
+                    self.ui.sound = 4;
+                } else {
+                    for _ in 0..got {
+                        if let Some(at) = self.journey.bag.iter().position(|&(id, _)| id == POKE_BALL) {
+                            journey::take(&mut self.journey.bag, at);
+                        }
+                    }
+                }
+            }
         }
     }
 

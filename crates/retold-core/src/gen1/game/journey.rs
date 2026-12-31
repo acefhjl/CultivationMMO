@@ -71,6 +71,8 @@ pub(super) const STORY_POKEDEX: u8 = 1;
 pub(super) const STORY_R22_RIVAL: u8 = 2;
 /// Oak handed over five Poké Balls after that battle.
 pub(super) const STORY_OAK_BALLS: u8 = 4;
+/// POKé BALL item number.
+pub(super) const POKE_BALL: u8 = 4;
 
 pub(super) fn clean_name(name: &str) -> bool {
     (1..=7).contains(&name.len())

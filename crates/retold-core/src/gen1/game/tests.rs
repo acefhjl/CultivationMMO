@@ -176,6 +176,10 @@ fn synthetic(id: GameId) -> Game {
         (intro.mart_bye, "MartBye"),
         (intro.r22_before, "Before"),
         (intro.r22_after, "After"),
+        (intro.around, "Around"),
+        (intro.poke_balls, "Balls"),
+        (intro.balls_how, "BallsHow"),
+        (intro.see_me, "SeeMe"),
     ] {
         put(ptr, &message(value));
     }
@@ -1489,7 +1493,7 @@ fn viridian_mart_parcel_and_oaks_pokedex_scene_follow_the_cartridge_texts() {
             assert_ne!(g.journey.story & super::journey::STORY_POKEDEX, 0);
             assert!(!g.carrying_parcel());
             tap(&mut g, B::A);
-            see(&g, "Pokedex");
+            see(&g, "Around");
             finish(&mut g);
             // The parcel is not handed out again.
             at(&mut g, 42, 3, 5);
@@ -1543,5 +1547,41 @@ fn route22_rival_meets_you_on_the_way_north_and_leaves_when_beaten() {
             assert!(g.debug_goto(33));
             assert!(g.ow.npcs.iter().all(|n| n.index != 1));
         }
+    }
+}
+
+#[test]
+fn oak_gives_five_poke_balls_after_the_route22_rival_battle() {
+    for id in GAMES {
+        let mut g = synthetic(id);
+        let dex = if id == GameId::Yellow { 25 } else { 1 };
+        g.progress = Progress::Partner(dex);
+        g.starter(dex);
+        g.journey.story |= super::journey::STORY_POKEDEX;
+        // Before the Route 22 battle Oak only talks about the world of Pokémon.
+        at(&mut g, 40, 3, 3);
+        tap(&mut g, B::A);
+        see(&g, "Around");
+        finish(&mut g);
+        g.journey.beaten.insert((33, 1));
+        tap(&mut g, B::A);
+        see(&g, "Balls");
+        finish(&mut g);
+        assert_eq!(g.journey.bag, [(4, 5)], "{id:?}: {:?}", g.journey.bag);
+        assert_ne!(g.journey.story & super::journey::STORY_OAK_BALLS, 0);
+        // Holding Poké Balls (or already given some) ends the gift.
+        tap(&mut g, B::A);
+        see(&g, "SeeMe");
+        finish(&mut g);
+        g.journey.bag.clear();
+        tap(&mut g, B::A);
+        see(&g, "SeeMe");
+        finish(&mut g);
+        // Two kinds recorded in the Pokédex switch Oak to his rating talk.
+        g.journey.owned.insert(1);
+        g.journey.owned.insert(4);
+        tap(&mut g, B::A);
+        see(&g, "Pokedex");
+        finish(&mut g);
     }
 }
